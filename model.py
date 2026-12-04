@@ -27,8 +27,16 @@ class GPTConfig:
     dropout: float = 0.0  # 0.0 is good for pretraining, try 0.1+ for finetuning
     bias: bool = True  # True: bias in Linears and LayerNorms, like GPT-2. False: a bit better and faster
     norm: str = "layernorm"  # 'layernorm' (like GPT-2) or 'rmsnorm' (LLaMA-style: no mean subtraction, no bias)
-    mlp: str = "gelu"  # 'gelu' (like GPT-2) or 'swiglu' (LLaMA-style gated MLP)
+    # mlp: str = "gelu"  # 'gelu' (like GPT-2) or 'swiglu' (LLaMA-style gated MLP)
+    mlp: str = "gelu"  # 'gelu' (like GPT-2), 'swiglu' (LLaMA-style gated MLP) or 'moe' (mixture of SwiGLU experts)
     pos_emb: str = "learned"  # 'learned' (GPT-2's position table, wpe) or 'rope' (rotary, LLaMA-style)
+    # mixture of experts, only used when mlp == 'moe'
+    n_expert: int = 8  # experts per MoE layer
+    n_expert_active: int = 2  # experts each token is routed to (top-k)
+    moe_hidden: int = 0  # hidden size of one expert; 0: the SwiGLU hidden size / n_expert_active, so the active FLOPs match a dense SwiGLU
+    capacity_factor: float = 1.25  # training only: each expert takes at most capacity_factor * fair share of tokens, the rest skip the MLP
+    moe_aux_loss_coef: float = 0.01  # weight of the load-balancing loss (Switch Transformer)
+    moe_z_loss_coef: float = 0.001  # weight of the router z-loss (ST-MoE), keeps router logits small
 
 
 
@@ -225,13 +233,117 @@ class SwiGLUMLP(nn.Module):
         x = self.dropout(x)
         return x
 
+def moe_hidden_size(config):
+    """Hidden size of one expert: config.moe_hidden, or by default the dense SwiGLU hidden size split over
+    the active experts (floored to a multiple of 64), so a token costs about as much as in a dense SwiGLU.
+    1024d, top-2: 2752 / 2 = 1376 -> 1344."""
+    if config.moe_hidden > 0:
+        return config.moe_hidden
+    dense = 64 * math.ceil(8 * config.n_embd / 3 / 64)
+    return max(64, 64 * (dense // config.n_expert_active // 64))
+
+
+class ExpertLinear(nn.Module):
+    """n_expert bias-free Linear layers stored as one (n_expert, in, out) tensor, so every expert runs in a
+    single batched matmul (bmm). Input (n_expert, tokens, in) -> output (n_expert, tokens, out)."""
+
+    def __init__(self, n_expert, in_features, out_features):
+        super().__init__()
+        self.weight = nn.Parameter(torch.empty(n_expert, in_features, out_features))  # initialised by GPT._init_weights
+
+    def forward(self, x):
+        return torch.bmm(x, self.weight)  # autocast runs bmm in bf16, like nn.Linear
+
+
+class MoEMLP(nn.Module):
+    """Mixture of SwiGLU experts with top-k routing (Switch / Mixtral style).
+
+    A linear router scores every token against every expert; each token is sent to its top-k experts and
+    their outputs are mixed with the (renormalised) router probabilities. Training uses a fixed capacity
+    per expert so every shape is static (fast with torch.compile); assignments over capacity are dropped
+    and that token just keeps its residual. Eval / inference is dropless, so results never depend on
+    what else is in the batch.
+
+    forward returns (y, (lb_loss, z_loss, drop_frac)).
+    """
+
+    def __init__(self, config):
+        super().__init__()
+        assert 1 <= config.n_expert_active <= config.n_expert, "need 1 <= n_expert_active <= n_expert"
+        self.n_expert = config.n_expert
+        self.top_k = config.n_expert_active
+        self.capacity_factor = config.capacity_factor
+        hidden = moe_hidden_size(config)
+        self.router = nn.Linear(config.n_embd, config.n_expert, bias=False)
+        # named c_fc / c_proj like the dense MLPs: c_proj gets GPT-2's scaled residual init, and
+        # mlp.c_proj.weight.shape[1] is still the hidden size
+        self.c_fc = ExpertLinear(config.n_expert, config.n_embd, 2 * hidden)  # fused gate and up, like SwiGLUMLP
+        self.c_proj = ExpertLinear(config.n_expert, hidden, config.n_embd)
+        self.dropout = nn.Dropout(config.dropout)
+
+    def forward(self, x):
+        B, T, C = x.size()
+        N, E, k = B * T, self.n_expert, self.top_k
+        xf = x.reshape(N, C)
+
+        # routing in float32: softmax / top-k on bf16 logits makes the choices noisy
+        logits = F.linear(xf.float(), self.router.weight.float())  # (N, E)
+        probs = logits.softmax(dim=-1)
+        top_w, top_i = probs.topk(k, dim=-1)  # (N, k) weights and expert ids
+        top_w = top_w / top_w.sum(dim=-1, keepdim=True)  # the k chosen experts' weights sum to 1
+
+        # capacity: tokens one expert can take. Training: capacity_factor x the fair share N*k/E.
+        # Eval: N, the most any expert can get (a token picks an expert at most once), so nothing drops
+        cap = min(N, math.ceil(self.capacity_factor * N * k / E)) if self.training else N
+
+        # slot of every (token, choice) inside its expert. Rows are ordered choice-major, so all first
+        # choices are placed before any second choice and drops hit the less important assignments first
+        onehot = F.one_hot(top_i.t().reshape(-1), E)  # (k*N, E)
+        pos = (onehot.cumsum(dim=0) * onehot).sum(dim=-1) - 1  # (k*N,) position within the chosen expert
+        pos = pos.view(k, N).t()  # (N, k)
+        keep = pos < cap
+        # trash = E * cap  # one extra row that collects dropped assignments; its output is never used
+        # slot = torch.where(keep, top_i * cap + pos, torch.full_like(pos, trash)).reshape(-1)  # (N*k,) token-major
+        # every dropped assignment gets its OWN trash row (E*cap + its index), so all slots are unique. With one
+        # shared trash row, the backward pass of the gather below sent tens of thousands of atomic adds to the
+        # same address, which the GPU serialises: 13.2 s/step vs 3.95 s for the dense model of equal FLOPs
+        trash = E * cap  # first trash row; rows trash .. trash + N*k - 1 hold dropped assignments
+        own_trash = trash + torch.arange(N * k, device=x.device).view(N, k)
+        slot = torch.where(keep, top_i * cap + pos, own_trash).reshape(-1)  # (N*k,) token-major, all unique
+
+        # dispatch: copy each token into its experts' slots, run all experts in one bmm, gather back
+        # buf = xf.new_zeros(E * cap + 1, C)
+        buf = xf.new_zeros(E * cap + N * k, C)
+        buf = buf.index_copy(0, slot, xf.repeat_interleave(k, dim=0))
+        h = self.c_fc(buf[:trash].view(E, cap, C))  # (E, cap, 2*hidden)
+        gate, up = h.chunk(2, dim=-1)
+        h = self.c_proj(F.silu(gate) * up)  # (E, cap, C)
+        # out = torch.cat((h.reshape(E * cap, C), h.new_zeros(1, C)), dim=0)  # trash row reads back as zeros
+        out = torch.cat((h.reshape(E * cap, C), h.new_zeros(N * k, C)), dim=0)  # trash rows read back as zeros
+        y = out[slot].view(N, k, C)
+        y = (y * top_w.unsqueeze(-1).to(y.dtype)).sum(dim=1)  # mix the k expert outputs
+        y = self.dropout(y.view(B, T, C))
+
+        # load-balancing loss (Switch): E * sum_e f_e * P_e, f_e = share of assignments sent to e (no grad),
+        # P_e = mean router probability of e. 1.0 when perfectly balanced, larger when experts are favoured
+        f = onehot.float().mean(dim=0)
+        P = probs.mean(dim=0)
+        lb_loss = E * (f * P).sum()
+        z_loss = torch.logsumexp(logits, dim=-1).square().mean()  # router z-loss (ST-MoE)
+        drop_frac = 1.0 - keep.float().mean()
+        return y, (lb_loss, z_loss, drop_frac.detach())
+
+
 def make_mlp(config):
     """Build the feed-forward network that config.mlp names."""
     if config.mlp == "gelu":
         return MLP(config)
     if config.mlp == "swiglu":
         return SwiGLUMLP(config)
-    raise ValueError(f"unknown mlp {config.mlp!r}, use 'gelu' or 'swiglu'")
+    if config.mlp == "moe":
+        return MoEMLP(config)
+    # raise ValueError(f"unknown mlp {config.mlp!r}, use 'gelu' or 'swiglu'")
+    raise ValueError(f"unknown mlp {config.mlp!r}, use 'gelu', 'swiglu' or 'moe'")
 
 
 
@@ -246,11 +358,24 @@ class Block(nn.Module):
         self.attn = CausalSelfAttention(config)
         self.ln_2 = make_norm(config=config)
         self.mlp = make_mlp(config)
+        self.is_moe = config.mlp == "moe"
 
-    def forward(self, x,rope=None,kv_cache=None,layer=0):
-        """Run x through attention (tokens communicate) then the MLP (each token computes)."""
-        x = x + self.attn(self.ln_1(x),rope,kv_cache,layer)
-        x = x + self.mlp(self.ln_2(x))
+    # def forward(self, x,rope=None,kv_cache=None,layer=0):
+    #     """Run x through attention (tokens communicate) then the MLP (each token computes)."""
+    #     x = x + self.attn(self.ln_1(x),rope,kv_cache,layer)
+    #     x = x + self.mlp(self.ln_2(x))
+    #     return x
+    def forward(self, x, rope=None, kv_cache=None, layer=0, aux=None):
+        """Run x through attention (tokens communicate) then the MLP (each token computes).
+        With an MoE MLP, its (lb_loss, z_loss, drop_frac) are appended to the list aux when one is given."""
+        x = x + self.attn(self.ln_1(x), rope, kv_cache, layer)
+        if self.is_moe:
+            y, stats = self.mlp(self.ln_2(x))
+            if aux is not None:
+                aux.append(stats)
+            x = x + y
+        else:
+            x = x + self.mlp(self.ln_2(x))
         return x
 
 
@@ -295,6 +420,19 @@ class GPT(nn.Module):
                 torch.nn.init.normal_(p, mean=0.0, std=0.02 / math.sqrt(2 * config.n_layer))
 
         print(f"number of parameters: {self.get_num_params() / 1e6:.2f}M")
+        if config.mlp == "moe":
+            print(f"active parameters per token: {self.get_num_active_params() / 1e6:.2f}M")
+
+    def get_num_active_params(self, non_embedding=True):
+        """Parameters one token actually uses: get_num_params minus, in every MoE layer, the experts it
+        is not routed to ((n_expert - n_expert_active) / n_expert of the expert weights). Equals
+        get_num_params for dense models. This is the N for FLOP and tokens-per-param estimates."""
+        n_params = self.get_num_params(non_embedding)
+        for m in self.modules():
+            if isinstance(m, MoEMLP):
+                expert_params = m.c_fc.weight.numel() + m.c_proj.weight.numel()
+                n_params -= expert_params * (m.n_expert - m.top_k) // m.n_expert
+        return n_params
 
     def get_num_params(self, non_embedding=True):
         """Return the number of parameters in the model.
@@ -316,13 +454,19 @@ class GPT(nn.Module):
                 torch.nn.init.zeros_(module.bias)
         elif isinstance(module, nn.Embedding):
             torch.nn.init.normal_(module.weight, mean=0.0, std=0.02)
+        elif isinstance(module, ExpertLinear):
+            torch.nn.init.normal_(module.weight, mean=0.0, std=0.02)  # each expert like an nn.Linear
 
-    def forward(self, idx, targets=None,kv_cache=None):
+    # def forward(self, idx, targets=None,kv_cache=None):
+    def forward(self, idx, targets=None, kv_cache=None, return_aux=False):
         """Run the model on token ids idx of shape (B, T).
 
         With targets (B, T): returns logits for every position and the cross-entropy loss.
         Without targets (inference): returns logits for the last position only, and loss=None.
         kv cache( inference only): idx continues the tokens already cached, and is appended to it
+        return_aux (training): also return a dict of MoE router stats, averaged over layers:
+        'aux_loss' (already weighted, add it to the loss before backward), 'lb_loss', 'z_loss',
+        'drop_frac'. All zero for dense models. loss itself is always the plain cross-entropy.
         """
         device = idx.device
         b, t = idx.size()
@@ -339,8 +483,11 @@ class GPT(nn.Module):
             x = tok_emb  # RoPE adds no position here; every attention layer rotates q and k instead
             rope = (self.rope_cos[start:start+t], self.rope_sin[start:start+t])  # each (t, head_size)
         x = self.transformer.drop(x)
-        for i,block in enumerate( self.transformer.h):
-            x = block(x, rope,kv_cache,i)
+        aux = []  # one (lb_loss, z_loss, drop_frac) per MoE block
+        # for i,block in enumerate( self.transformer.h):
+        #     x = block(x, rope,kv_cache,i)
+        for i, block in enumerate(self.transformer.h):
+            x = block(x, rope, kv_cache, i, aux)
         if kv_cache is not None:
             kv_cache.pos += t
         x = self.transformer.ln_f(x)
@@ -353,6 +500,13 @@ class GPT(nn.Module):
             # inference-time mini-optimisation: only forward the lm_head on the very last position
             logits = self.lm_head(x[:, [-1], :])  # note: using list [-1] to preserve the time dim
             loss = None
+        if return_aux:
+            if aux:
+                lb_loss, z_loss, drop_frac = (torch.stack(s).mean() for s in zip(*aux))
+            else:
+                lb_loss = z_loss = drop_frac = torch.zeros((), device=device)
+            aux_loss = self.config.moe_aux_loss_coef * lb_loss + self.config.moe_z_loss_coef * z_loss
+            return logits, loss, {"aux_loss": aux_loss, "lb_loss": lb_loss, "z_loss": z_loss, "drop_frac": drop_frac}
         return logits, loss
 
     def crop_block_size(self, block_size):
@@ -405,7 +559,7 @@ class GPT(nn.Module):
         sd_hf = model_hf.state_dict()
         sd_keys_hf = [k for k in sd_hf.keys() if not k.endswith(".attn.masked_bias")]  # buffer, skip
         sd_keys_hf = [k for k in sd_keys_hf if not k.endswith(".attn.bias")]  # the mask (buffer), skip
-        # OpenAI checkpoints use a "Conv1D" module; we use a plain Linear, so these weights must be transposed
+        # OpenAI checkpoints use a "Conv1D" module; we use a plain Linear, so these weights must be transposed, also bcz pytorch stores linear layer weights as (out ,in)
         transposed = ["attn.c_attn.weight", "attn.c_proj.weight", "mlp.c_fc.weight", "mlp.c_proj.weight"]
         assert len(sd_keys_hf) == len(sd_keys), f"mismatched keys: {len(sd_keys_hf)} != {len(sd_keys)}"
         for k in sd_keys_hf:
@@ -440,8 +594,11 @@ class GPT(nn.Module):
         """
         # all parameters that require gradients
         param_dict = {pn: p for pn, p in self.named_parameters() if p.requires_grad}
-        decay_params = [p for n, p in param_dict.items() if p.dim() >= 2]
-        nodecay_params = [p for n, p in param_dict.items() if p.dim() < 2]
+        # decay_params = [p for n, p in param_dict.items() if p.dim() >= 2]
+        # nodecay_params = [p for n, p in param_dict.items() if p.dim() < 2]
+        # MoE router weights are 2D but not decayed: shrinking them flattens the routing toward uniform
+        decay_params = [p for n, p in param_dict.items() if p.dim() >= 2 and "router" not in n]
+        nodecay_params = [p for n, p in param_dict.items() if p.dim() < 2 or "router" in n]
         optim_groups = [
             {"params": decay_params, "weight_decay": weight_decay},
             {"params": nodecay_params, "weight_decay": 0.0},
@@ -464,7 +621,8 @@ class GPT(nn.Module):
         fwdbwd_per_iter is the number of sequences processed per optimizer step and dt the
         step time in seconds. FLOP count follows the PaLM paper, Appendix B.
         """
-        N = self.get_num_params()
+        # N = self.get_num_params()
+        N = self.get_num_active_params()  # MoE: only the experts a token is routed to cost FLOPs
         cfg = self.config
         L, H, Q, T = cfg.n_layer, cfg.n_head, cfg.n_embd // cfg.n_head, cfg.block_size
         flops_per_token = 6 * N + 12 * L * H * Q * T

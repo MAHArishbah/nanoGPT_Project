@@ -29,6 +29,8 @@ def tiny_train_config(tmp_path, **overrides):
         log_interval=1,
         eval_interval=0,
         eval_iters=2,
+        ckpt_interval=0,  # checkpoint at every evaluation (the Run 4 default of 500 would skip them all)
+        train_files="train_1ep.bin",
         init_from="scratch",
         wandb_log=False,
         batch_size=BATCH,
@@ -63,7 +65,8 @@ def fake_data(monkeypatch):
     rng = np.random.default_rng(0)
     train_tokens = rng.integers(0, VOCAB, size=12 * BLOCK + 1).astype(np.uint16)
     val_tokens = rng.integers(0, VOCAB, size=4 * BLOCK + 1).astype(np.uint16)
-    monkeypatch.setattr(dataset, "load_tokens", lambda data_path, val_fraction: (train_tokens, val_tokens))
+    # monkeypatch.setattr(dataset, "load_tokens", lambda data_path, val_fraction: (train_tokens, val_tokens))
+    monkeypatch.setattr(dataset, "load_tokens", lambda data_path, val_fraction, train_files=None: (train_tokens, val_tokens))
     monkeypatch.delenv("RANK", raising=False)
     return {"train_tokens": len(train_tokens), "val_tokens": len(val_tokens)}
 
@@ -222,6 +225,22 @@ def test_resume_of_an_old_checkpoint_defaults_to_the_gpt2_architecture(tmp_path)
         train.verify_resume_config(checkpoint, asdict(replace(cfg, norm="rmsnorm")), DATA_STATS)
 
 
+def test_resume_of_a_pre_moe_checkpoint(tmp_path):
+    """Checkpoints saved before the MoE fields (and ckpt_interval / train_files) existed still resume:
+    every missing model field is back-filled with its GPTConfig default."""
+    cfg = tiny_train_config(tmp_path)  # a dense swiglu run
+    checkpoint = make_checkpoint(cfg)
+    new_model_keys = ("n_expert", "n_expert_active", "moe_hidden", "capacity_factor", "moe_aux_loss_coef", "moe_z_loss_coef")
+    for key in new_model_keys:
+        del checkpoint["model_args"][key]
+        del checkpoint["config"][key]
+    for key in ("ckpt_interval", "train_files"):
+        del checkpoint["config"][key]
+    train.verify_resume_config(checkpoint, asdict(cfg), DATA_STATS)
+    with pytest.raises(ValueError, match="n_expert"):
+        train.verify_resume_config(checkpoint, asdict(replace(cfg, n_expert=4)), DATA_STATS)
+
+
 # ---------------------------------------------------------------- estimate_loss
 
 
@@ -282,10 +301,16 @@ class Crash(Exception):
     """Raised to simulate the training process dying right after a checkpoint is written."""
 
 
-def test_mid_epoch_resume_matches_an_uninterrupted_run(tmp_path, fake_data, monkeypatch):
+MOE = dict(mlp="moe", n_expert=4, n_expert_active=2)
+
+
+# def test_mid_epoch_resume_matches_an_uninterrupted_run(tmp_path, fake_data, monkeypatch):
+@pytest.mark.parametrize("arch", [{}, MOE], ids=["dense", "moe"])
+def test_mid_epoch_resume_matches_an_uninterrupted_run(tmp_path, fake_data, monkeypatch, arch):
     """A run killed in the middle of an epoch and resumed ends with the same weights as one never interrupted."""
     # uninterrupted: 2 epochs of 3 steps
-    straight = tiny_train_config(tmp_path, out_dir=str(tmp_path / "straight"), eval_interval=1)
+    # straight = tiny_train_config(tmp_path, out_dir=str(tmp_path / "straight"), eval_interval=1)
+    straight = tiny_train_config(tmp_path, out_dir=str(tmp_path / "straight"), eval_interval=1, **arch)
     train.main(straight)
 
     # interrupted after step 4 (in the middle of epoch 1), then resumed
@@ -312,6 +337,31 @@ def test_mid_epoch_resume_matches_an_uninterrupted_run(tmp_path, fake_data, monk
     for k in a["model"]:
         torch.testing.assert_close(a["model"][k], b["model"][k])
     assert a["best_val_loss"] == pytest.approx(b["best_val_loss"])
+
+
+def test_moe_training_writes_a_loadable_checkpoint(tmp_path, fake_data):
+    """An MoE run trains end to end and its best.pt rebuilds the MoE model."""
+    train.main(tiny_train_config(tmp_path, max_epochs=1, **MOE))
+    model = GPT.from_checkpoint(load(tmp_path / "out" / "best.pt"))
+    assert model.config.mlp == "moe"
+    assert model.get_num_active_params() < model.get_num_params()
+
+
+def test_ckpt_interval_checkpoints_less_often_than_eval(tmp_path, fake_data, monkeypatch):
+    """With eval_interval=1 and ckpt_interval=2, checkpoints are written at even steps and at epoch ends only."""
+    saved = []
+    real_save = train.save_checkpoint
+    monkeypatch.setattr(train, "save_checkpoint", lambda obj, path: (saved.append((path.name, obj["iter_num"])), real_save(obj, path)))
+    train.main(tiny_train_config(tmp_path, eval_interval=1, ckpt_interval=2))
+    ckpt_steps = [step for name, step in saved if name == "ckpt.pt"]
+    assert ckpt_steps == [2, 3, 4, 6]  # 3 is the end of epoch 0, 6 of epoch 1
+    best = load(tmp_path / "out" / "best.pt")
+    assert best["iter_num"] in ckpt_steps  # best.pt always holds a checkpointed step
+
+
+def test_ckpt_interval_must_be_a_multiple_of_eval_interval(tmp_path, fake_data):
+    with pytest.raises(ValueError, match="multiple of eval_interval"):
+        train.main(tiny_train_config(tmp_path, eval_interval=2, ckpt_interval=3))
 
 
 def test_resume_with_a_changed_setting_fails(tmp_path, fake_data):

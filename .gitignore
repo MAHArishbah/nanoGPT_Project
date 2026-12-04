@@ -10,6 +10,7 @@
 !/results/
 !/unitTests/
 !/Test_files/
+!/inference/
 
 # never commit these, even inside allowed folders
 __pycache__/

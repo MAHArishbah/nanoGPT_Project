@@ -570,3 +570,122 @@ def test_estimate_mfu():
     expected = (6 * N + 12 * L * H * Q * T) * T * 4 / 0.5 / 312e12
     assert model.estimate_mfu(4, 0.5) == pytest.approx(expected)
     assert model.estimate_mfu(4, 0.25) == pytest.approx(2 * expected)  # twice as fast, twice the MFU
+
+
+# ---------------------------------------------------------------- mixture of experts
+
+from model import ExpertLinear, MoEMLP, moe_hidden_size  # noqa: E402
+
+MOE = dict(norm="rmsnorm", mlp="moe", pos_emb="rope", n_expert=4, n_expert_active=2)
+
+
+def tiny_moe(**overrides):
+    return GPT(GPTConfig(block_size=16, vocab_size=VOCAB, n_layer=2, n_head=2, n_embd=32, **{**MOE, **overrides}))
+
+
+def test_moe_hidden_size_defaults_to_the_dense_swiglu_split_over_active_experts():
+    assert moe_hidden_size(GPTConfig(n_embd=1024, mlp="moe")) == 1344  # 2752 / 2 = 1376, floored to 64s
+    assert moe_hidden_size(GPTConfig(n_embd=768, mlp="moe")) == 1024  # 2048 / 2
+    assert moe_hidden_size(GPTConfig(n_embd=768, mlp="moe", moe_hidden=500)) == 500
+
+
+def test_moe_mlp_output_shape_and_stats():
+    mlp = MoEMLP(GPTConfig(n_embd=32, mlp="moe", n_expert=4, n_expert_active=2))
+    for m in mlp.modules():
+        if isinstance(m, ExpertLinear):
+            torch.nn.init.normal_(m.weight, std=0.02)
+    y, (lb, z, drop) = mlp(torch.randn(3, 5, 32))
+    assert y.shape == (3, 5, 32)
+    assert lb.item() >= 1.0 - 1e-5  # E * sum f*P is at least 1 (perfect balance)
+    assert torch.isfinite(z) and 0.0 <= drop.item() <= 1.0
+
+
+def test_moe_drops_tokens_over_capacity_in_training_but_never_in_eval():
+    torch.manual_seed(0)
+    mlp = MoEMLP(GPTConfig(n_embd=32, mlp="moe", n_expert=4, n_expert_active=1, capacity_factor=0.25))
+    torch.nn.init.normal_(mlp.c_fc.weight, std=0.02)
+    torch.nn.init.normal_(mlp.c_proj.weight, std=0.02)
+    x = torch.randn(2, 16, 32)
+    mlp.train()
+    _, (_, _, drop) = mlp(x)
+    assert drop.item() >= 0.75 - 1e-6  # capacity 0.25 x fair share: at most a quarter of tokens fit
+    mlp.eval()
+    _, (_, _, drop) = mlp(x)
+    assert drop.item() == 0.0
+
+
+def test_moe_without_drops_gives_the_same_output_in_train_and_eval():
+    model = tiny_moe(capacity_factor=100.0)
+    x = torch.randint(0, VOCAB, (2, 16))
+    model.train()
+    a = model(x, x)[0]
+    model.eval()
+    b = model(x, x)[0]
+    torch.testing.assert_close(a, b)
+
+
+def test_moe_every_expert_and_the_router_get_gradients():
+    torch.manual_seed(0)
+    model = tiny_moe()
+    x = torch.randint(0, VOCAB, (4, 16))
+    _, loss, aux = model(x, x, return_aux=True)
+    (loss + aux["aux_loss"]).backward()
+    for name, p in model.named_parameters():
+        assert p.grad is not None and p.grad.abs().sum() > 0, name
+    for block in model.transformer.h:
+        assert (block.mlp.c_fc.weight.grad.abs().sum(dim=(1, 2)) > 0).all()  # each expert got tokens
+
+
+def test_return_aux_is_zero_for_dense_and_loss_is_plain_cross_entropy():
+    dense = GPT(GPTConfig(block_size=16, vocab_size=VOCAB, n_layer=1, n_head=2, n_embd=32))
+    x = torch.randint(0, VOCAB, (2, 16))
+    logits, loss, aux = dense(x, x, return_aux=True)
+    assert all(v.item() == 0.0 for v in aux.values())
+    moe = tiny_moe().eval()
+    logits, loss, aux = moe(x, x, return_aux=True)
+    torch.testing.assert_close(loss, F.cross_entropy(logits.view(-1, VOCAB), x.view(-1)))
+    assert aux["aux_loss"] > 0
+
+
+def test_moe_active_params_count_only_the_routed_experts():
+    with torch.device("meta"):
+        big = GPT(GPTConfig(n_layer=12, n_head=16, n_embd=1024, norm="rmsnorm", mlp="moe", pos_emb="rope"))
+    expert = 3 * 1024 * 1344  # one SwiGLU expert: gate, up, down
+    assert big.get_num_params() - big.get_num_active_params() == 12 * 6 * expert  # 6 of 8 experts idle
+    assert round(big.get_num_params() / 1e6) == 498 and round(big.get_num_active_params() / 1e6) == 201
+    dense = GPT(GPTConfig(block_size=16, vocab_size=VOCAB, n_layer=1, n_head=2, n_embd=32))
+    assert dense.get_num_active_params() == dense.get_num_params()
+
+
+def test_moe_router_is_not_weight_decayed():
+    model = tiny_moe()
+    opt = model.configure_optimizers(0.1, 1e-3, (0.9, 0.95), "cpu")
+    decayed = {id(p) for p in opt.param_groups[0]["params"]}
+    for block in model.transformer.h:
+        assert id(block.mlp.router.weight) not in decayed
+        assert id(block.mlp.c_fc.weight) in decayed
+
+
+def test_moe_expert_c_proj_gets_the_scaled_residual_init():
+    torch.manual_seed(0)
+    model = GPT(GPTConfig(block_size=16, vocab_size=VOCAB, n_layer=8, n_head=2, n_embd=64, **MOE))
+    std = model.transformer.h[0].mlp.c_proj.weight.std().item()
+    assert std == pytest.approx(0.02 / math.sqrt(2 * 8), rel=0.1)
+
+
+def test_moe_cached_and_uncached_greedy_generation_agree():
+    torch.manual_seed(0)
+    model = tiny_moe().eval()
+    idx = torch.randint(0, VOCAB, (1, 4))
+    a = model.generate(idx, 10, top_k=1, use_cache=True)
+    b = model.generate(idx, 10, top_k=1, use_cache=False)
+    assert torch.equal(a, b)
+
+
+def test_moe_from_checkpoint_round_trip():
+    model = tiny_moe()
+    ckpt = {"model": model.state_dict(), "model_args": asdict(model.config)}
+    clone = GPT.from_checkpoint(ckpt)
+    x = torch.randint(0, VOCAB, (2, 16))
+    model.eval(), clone.eval()
+    torch.testing.assert_close(model(x, x)[1], clone(x, x)[1])

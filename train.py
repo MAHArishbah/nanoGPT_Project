@@ -31,6 +31,8 @@ from config import TrainConfig
 from dataset import build_dataloaders
 from model import GPT, GPTConfig
 
+ # ---------------------------------------------------------------- Globals
+
 PROJECT_ROOT = Path(__file__).resolve().parent
 
 # config keys that define the model architecture (the fields of GPTConfig)
@@ -38,12 +40,20 @@ PROJECT_ROOT = Path(__file__).resolve().parent
 MODEL_ARG_KEYS = tuple(f.name for f in dataclasses.fields(GPTConfig))
 # config keys that may change between a run and its resume,fields only affecting I/O, logging,
 # h/w , how long training runs. Every other key must match.
+# RESUME_MAY_DIFFER = {
+#     "out_dir", "data_dir", "log_interval", "eval_interval", "eval_iters", "eval_only",
+#     "wandb_log", "wandb_project", "wandb_run_name", "max_epochs",
+#     "num_workers", "backend", "device", "dtype", "compile",
+# }
+# ckpt_interval only changes how often we save; train_files only names the files, and a real data
+# change is still caught by data_stats (the token counts)
 RESUME_MAY_DIFFER = {
     "out_dir", "data_dir", "log_interval", "eval_interval", "eval_iters", "eval_only",
     "wandb_log", "wandb_project", "wandb_run_name", "max_epochs",
     "num_workers", "backend", "device", "dtype", "compile",
+    "ckpt_interval", "train_files",
 }
-
+ # ---------------------------------------------------------------- util functions
 
 def resolve_device(name):
     """Turn the 'auto' device setting into 'cuda' or 'cpu' any other value is returned unchanged."""
@@ -140,18 +150,18 @@ def estimate_loss(model, loaders, eval_iters, ctx, device):
     """
     out = {}
     model.eval()
-    for split, loader in loaders.items():
+    for split, loader in loaders.items(): #evaluating on both to get sense of under/overfitting
         n_batches = min(eval_iters, len(loader))
         losses, accs, top5s = torch.zeros(n_batches), torch.zeros(n_batches), torch.zeros(n_batches)
-        for k, (X, Y) in zip(range(n_batches), loader):
+        for k, (X, Y) in zip(range(n_batches), loader):# another iter on train loader , persistent_workers have to be false in daatset code else training will resume for 21st batch
             X, Y = X.to(device, non_blocking=True), Y.to(device, non_blocking=True)
             with ctx:
-                logits, loss = model(X, Y)
+                logits, loss = model(X, Y) #logits( B,T,V)
             losses[k] = loss.item()
             top5 = logits.topk(5, dim=-1).indices  # (B, T, 5), most likely token first
             accs[k] = (top5[..., 0] == Y).float().mean().item()
             top5s[k] = (top5 == Y.unsqueeze(-1)).any(dim=-1).float().mean().item()
-        out[split] = losses.mean().item()
+        out[split] = losses.mean().item() #all batches have same size , so valid
         out[f"{split}_acc"] = accs.mean().item()
         out[f"{split}_top5"] = top5s.mean().item()
     model.train()
@@ -162,8 +172,7 @@ def estimate_loss(model, loaders, eval_iters, ctx, device):
 def save_checkpoint(obj, path):
     """Save obj to path atomically: write a temporary file, then swap it into place.
 
-    If the process dies mid-write, the previous checkpoint at path is still intact
-    instead of being replaced by a half-written file.
+  Atomic write . 
     """
     tmp_path = path.with_name(path.name + ".tmp")
     torch.save(obj, tmp_path)
@@ -177,7 +186,7 @@ def load_resume_checkpoint(ckpt_path, device):
             f"init_from='resume' but there is no checkpoint at {ckpt_path}; train with init_from='scratch' first"
         )
     print(f"resuming training from {ckpt_path}")
-    # weights_only=True only unpickles tensors and plain Python types, never arbitrary objects
+    # weights_only=True only unpickles tensors and plain Python types, never arbitrary objects, security wise important
     return torch.load(ckpt_path, map_location=device, weights_only=True)
 
 
@@ -190,7 +199,11 @@ def verify_resume_config(checkpoint, run_config, data_stats):
     different run.
     """
     mismatches = []
-    saved_args = {"norm": "layernorm", "mlp": "gelu","pos_emb": "learned",**checkpoint["model_args"]}
+    # saved_args = {"norm": "layernorm", "mlp": "gelu","pos_emb": "learned",**checkpoint["model_args"]} # norm ,mlp,pos emb were added later so in order to avoid clash with already created chkpts
+    # every GPTConfig field added after a checkpoint was written (norm, mlp, pos_emb, the MoE fields...)
+    # is back-filled with its default, which is what that older model effectively used
+    gpt_defaults = {f.name: f.default for f in dataclasses.fields(GPTConfig)}
+    saved_args = {**gpt_defaults, **checkpoint["model_args"]}
     # a GPT-2-initialised run takes its architecture from the pretrained weights, not from the config;
     # only block_size (cropped) and dropout (overridden) come from the config
     pretrained = checkpoint["config"].get("init_from", "").startswith("gpt2")
@@ -219,30 +232,38 @@ def verify_resume_config(checkpoint, run_config, data_stats):
 
     if mismatches:
         raise ValueError(
-            "cannot resume, the current config differs from the checkpoint:\n  "
+            "cannot resume, conflict in checkpoint config and current config:\n  "
             + "\n  ".join(mismatches)
-            + "\nset these back in config/train_config.py, or start a new run with init_from='scratch'"
+            + "\n update these in config/train_config.py or start a new run with init_from='scratch' for current run config"
         )
-
+ # ---------------------------------------------------------------- Main Method
 
 def main(cfg):
+
+ # ---------------------------------------------------------------- Setup
+
     """Train the model described by cfg, evaluating and checkpointing every cfg.eval_interval steps and after every epoch."""
     ddp, rank, local_rank, world_size, device = setup_distributed(cfg)
     master_process = rank == 0  # only rank 0 evaluates, logs and writes checkpoints
     device_type = "cuda" if device.startswith("cuda") else "cpu"
 
     # gradient accumulation: micro-batches on every rank add up to total_batch_size tokens per step
-    tokens_per_micro_step = cfg.batch_size * cfg.block_size * world_size #batch here is micro batch
+    tokens_per_micro_step = cfg.batch_size * cfg.block_size * world_size #batch here is micro batch, tokens in one loader batch
     if cfg.total_batch_size % tokens_per_micro_step != 0:
         raise ValueError(
             f"total_batch_size ({cfg.total_batch_size}) must be divisible by "
             f"batch_size * block_size * world_size ({tokens_per_micro_step})"
         )
     grad_accum_steps = cfg.total_batch_size // tokens_per_micro_step
+    # eval_interval 0 evaluates (and so checkpoints) only at epoch ends, where ckpt_interval doesn't matter
+    if cfg.ckpt_interval > 0 and cfg.eval_interval > 0 and cfg.ckpt_interval % cfg.eval_interval != 0:
+        raise ValueError(f"ckpt_interval ({cfg.ckpt_interval}) must be a multiple of eval_interval ({cfg.eval_interval})")
 
     out_dir = PROJECT_ROOT / cfg.out_dir
-    ckpt_path = out_dir / "ckpt.pt"  # latest evaluation, overwritten at every evaluation; used to resume
-    best_path = out_dir / "best.pt"  # weights of the evaluation with the lowest val loss; used by sample.py
+    # ckpt_path = out_dir / "ckpt.pt"  # latest evaluation, overwritten at every evaluation; used to resume
+    # best_path = out_dir / "best.pt"  # weights of the evaluation with the lowest val loss; used by sample.py
+    ckpt_path = out_dir / "ckpt.pt"  # latest checkpoint (every ckpt_interval steps, or every eval if 0); used to resume
+    best_path = out_dir / "best.pt"  # weights of the checkpointed evaluation with the lowest val loss; used by sample.py
     if master_process:
         out_dir.mkdir(parents=True, exist_ok=True)
         print(
@@ -253,7 +274,7 @@ def main(cfg):
     torch.manual_seed(cfg.seed + rank)  # each DDP process gets its own seed (for dropout)
     torch.set_float32_matmul_precision("high")  # TF32 matmuls on Ampere and newer GPUs
     torch.backends.cudnn.allow_tf32 = True
-    ctx = get_autocast_context(device_type, cfg.dtype)
+    ctx = get_autocast_context(device_type, cfg.dtype) #torch autocast
 
     # ---------------------------------------------------------------- data
     # data_stats (token counts per split) is stored in the checkpoint so a resume can detect a changed dataset
@@ -267,11 +288,12 @@ def main(cfg):
         world_size=world_size,
         num_workers=cfg.num_workers,
         pin_memory=device_type == "cuda",
-    )  
+        train_files=cfg.train_files,  # file name or glob of the train shards, e.g. 'train_*.bin'
+    ) #remember to set train_sampler.set_epoch(epoch) in training loop
     # print(data_stats)
     
     # micro-batches left over at the end of an epoch, too few for a full step, are skipped
-    steps_per_epoch = len(train_loader) // grad_accum_steps
+    steps_per_epoch = len(train_loader) // grad_accum_steps #len of train loader is number of micro batches in epoch
     if steps_per_epoch == 0:
         raise ValueError(
             f"the train split has {len(train_loader)} micro-batches per process, fewer than the "
@@ -287,8 +309,8 @@ def main(cfg):
         )
     # import sys; sys.exit(0)
     # ---------------------------------------------------------------- model
-    run_config = asdict(cfg)  # the settings stored in every checkpoint and sent to wandb
-    model_args = {k: getattr(cfg, k) for k in MODEL_ARG_KEYS} #use getattr whenever the attribute name is only known while the program run
+    run_config = asdict(cfg)  # the whole train conifg ,the settings stored in every checkpoint and sent to wandb
+    model_args = {k: getattr(cfg, k) for k in MODEL_ARG_KEYS} # the archt fields only, Note:use getattr whenever the attribute name is only known while the program run
     start_epoch, iter_num = 0, 0 #iternum- step counter acrros all epochs and resumes.
     best_val_loss, best_epoch, best_iter = float("inf"), -1, -1
     wandb_run_id = None
@@ -326,12 +348,13 @@ def main(cfg):
         raise ValueError(f"unknown init_from {cfg.init_from!r}")
     # shorten the context if the config asks for less than the model supports (GPT-2 has 1024)
     if cfg.block_size < model.config.block_size:
+    # if cfg.block_size < model_args['block_size']: #changed to stay true to the model loaded, in case block size is removed from global model_arg_keys
         model.crop_block_size(cfg.block_size)
         model_args["block_size"] = cfg.block_size
     run_config.update(model_args)  # checkpoints record the real architecture
     model.to(device)
 
-    optimizer = model.configure_optimizers(cfg.weight_decay, cfg.learning_rate, (cfg.beta1, cfg.beta2), device_type)
+    optimizer = model.configure_optimizers(cfg.weight_decay, cfg.learning_rate, (cfg.beta1, cfg.beta2), device_type) #always ADAMW , TODO add option to have another optim as well  
     if checkpoint is not None:
         optimizer.load_state_dict(checkpoint["optimizer"])  # restores AdamW's moment estimates
     checkpoint = None  # free the memory held by the loaded checkpoint
@@ -339,8 +362,8 @@ def main(cfg):
     raw_model = model  # the plain module: clean state_dict keys for saving, and estimate_mfu
     if cfg.compile:
         if master_process:
-            print("compiling the model... (takes a ~minute)")
-        model = torch.compile(model)
+            print("compiling the model... (takes a minute)")
+        model = torch.compile(model) #assignment is necesary , doesnt work otherwise as torch.compile returns a new object wraped around
     # evaluation runs on rank 0 alone, so it uses the model without the DDP wrapper;
     # a DDP forward pass may start collective ops that the other ranks would never join
     eval_model = model
@@ -356,26 +379,27 @@ def main(cfg):
         return
     if start_epoch >= cfg.max_epochs:
         if master_process:
-            print(f"nothing to do: all {cfg.max_epochs} epochs are done; raise max_epochs to keep training")
+            print(f"TRAINING FINISHED ! all {cfg.max_epochs} epochs are done, raise max_epochs in train config to keep training")
         cleanup_distributed(ddp)
         return
 
     # ---------------------------------------------------------------- logging
     use_wandb = cfg.wandb_log and master_process
     if use_wandb:
-        import wandb,inspect
+        import wandb
 
         arch = f"{model_args['norm']}-{model_args['mlp']}-{model_args['pos_emb']}"
         n_params = raw_model.get_num_params()
         # shown in W&B but kept out of run_config: run_config goes into checkpoints and is compared
-        # on resume, and these may change legitimately (a resumed run can land on another GPU)
+        # on resume, and these may change (a resumed run can land on another GPU)
         wandb_extra = {
             # model
             "arch": arch,
             "num_params": n_params,  # without the position table, like the printout
             "num_params_total": raw_model.get_num_params(non_embedding=False),
             "head_size": model_args["n_embd"] // model_args["n_head"],
-            "mlp_hidden_dim": raw_model.get_parameter("transformer.h.0.mlp.c_proj.weight").shape[1],
+            # "mlp_hidden_dim":4 *model_args["n_embd"], #changed to accomodate swiglu's 8/3
+            "mlp_hidden_dim": raw_model.get_parameter("transformer.h.0.mlp.c_proj.weight").shape[1], #1 is true as pytorch stores nn.linear weight transposed ( out ,in ) as oppsoed to how we create it
             "weight_tying": True,  # wte and lm_head share one matrix
             "attention": "flash (scaled_dot_product_attention)"
             if hasattr(torch.nn.functional, "scaled_dot_product_attention")
@@ -393,7 +417,13 @@ def main(cfg):
             "total_steps": total_iters,
             "warmup_steps": warmup_iters,
             "tokens_total": total_iters * cfg.total_batch_size,
-            "tokens_per_param": total_iters * cfg.total_batch_size / n_params,  # Chinchilla-optimal is ~20
+            # "tokens_per_param": total_iters * cfg.total_batch_size / n_params,  # Chinchilla-optimal is ~20
+            # MoE: per *active* parameter, the ones a token pays FLOPs for (same as num_params when dense)
+            "tokens_per_param": total_iters * cfg.total_batch_size / raw_model.get_num_active_params(),  # Chinchilla-optimal is ~20
+            "num_params_active": raw_model.get_num_active_params(),
+            "n_expert": model_args["n_expert"] if model_args["mlp"] == "moe" else 0,
+            "n_expert_active": model_args["n_expert_active"] if model_args["mlp"] == "moe" else 0,
+            "capacity_factor": model_args["capacity_factor"] if model_args["mlp"] == "moe" else 0,
             # system
             "device_name": torch.cuda.get_device_name(device) if device_type == "cuda" else "cpu",
             "torch_version": torch.__version__,
@@ -403,20 +433,20 @@ def main(cfg):
         run = wandb.init(
             project=cfg.wandb_project,
             # an empty wandb_run_name gets one from the architecture, e.g. "12L-768d-rmsnorm-swiglu-rope"
-            name=cfg.wandb_run_name or f"{model_args['n_layer']}L-{model_args['n_embd']}d-{arch}",# commenting for 1 ep of 7b tokens
+            name=cfg.wandb_run_name or f"{model_args['n_layer']}L-{model_args['n_embd']}d-{arch}",# if config run name empty
             tags=[model_args["norm"], model_args["mlp"], model_args["pos_emb"]],
             config=run_config,
             id=wandb_run_id,
             resume="allow",
         )
-        run.config.update(wandb_extra, allow_val_change=True)
+        run.config.update(wandb_extra, allow_val_change=True) #added separately as wandb throws error if init config changes
         wandb_run_id = run.id
         # plot every metric against the optimizer step
         wandb.define_metric("iter")
         wandb.define_metric("train/*", step_metric="iter")
         wandb.define_metric("eval/*", step_metric="iter")
         wandb.define_metric("sys/*", step_metric="iter")
-        # the runs table shows each run's lowest val loss instead of its last one
+        # the runs table shows each run's lowest val loss instead of its latest
         wandb.define_metric("eval/val_loss", step_metric="iter", summary="min")
 
     # ---------------------------------------------------------------- training loop
@@ -425,37 +455,56 @@ def main(cfg):
     running_mfu = -1.0
     for epoch in range(start_epoch, cfg.max_epochs):
         train_sampler.set_epoch(epoch)  # new shuffle each epoch, fixed by (seed, epoch)
-        batches = iter(train_loader)
+        # batches = iter(train_loader)
         # steps of this epoch that are already done: non-zero only right after a mid-epoch resume.
         # The batch order is fixed by (seed, epoch), so skipping those batches continues exactly
         # where the checkpoint left off
         done_steps = iter_num - epoch * steps_per_epoch #number of steps done in this epoch
+        # if done_steps > 0:
+        #     if master_process:
+        #         print(f"skipping the {done_steps} steps of epoch {epoch} that the checkpoint already trained on")
+        #     for _ in range(done_steps * grad_accum_steps):#skipping batches done this epoch
+        #         next(batches)
+        #     t0 = time.time()  # keep the skipping out of the first step's timing
+        # the sampler jumps over the samples already trained on instead of loading and discarding
+        # every batch (that took minutes at step 10k and grows with the step count)
         if done_steps > 0:
             if master_process:
                 print(f"skipping the {done_steps} steps of epoch {epoch} that the checkpoint already trained on")
-            for _ in range(done_steps * grad_accum_steps):
-                next(batches)
-            t0 = time.time()  # keep the skipping out of the first step's timing
+            train_sampler.set_start(done_steps * grad_accum_steps * cfg.batch_size)
+        batches = iter(train_loader)
         for _ in range(done_steps, steps_per_epoch):
             # set the learning rate for this step
             lr = get_lr(iter_num, cfg, warmup_iters, total_iters) if cfg.decay_lr else cfg.learning_rate
             for param_group in optimizer.param_groups:
                 param_group["lr"] = lr
 
+            
+            loss_accum = torch.zeros((), device=device) # loss over all tokens in one opt step
+            # MoE router stats over the step (all zero for dense models): aux_loss, lb_loss, z_loss, drop_frac
+            aux_accum = {k: torch.zeros((), device=device) for k in ("aux_loss", "lb_loss", "z_loss", "drop_frac")}
             # forward and backward over grad_accum_steps micro-batches; gradients add up in .grad
-            loss_accum = torch.zeros((), device=device) # loss over all tokens in one opt step 
             for micro_step in range(grad_accum_steps):
                 X, Y = next(batches)
-                X, Y = X.to(device, non_blocking=True), Y.to(device, non_blocking=True)
+                X, Y = X.to(device, non_blocking=True), Y.to(device, non_blocking=True) #need pin memory true , hence the tru if cuda while calling dataloader method
                 if ddp:
                     # all-reduce gradients across ranks only on the last micro-step
                     model.require_backward_grad_sync = micro_step == grad_accum_steps - 1
+                # with ctx:
+                #     _, loss = model(X, Y)
+                # # scale so the summed gradients equal the gradient of the mean loss over the full batch
+                # loss = loss / grad_accum_steps
+                # loss_accum += loss.detach()
+                # loss.backward()
                 with ctx:
-                    _, loss = model(X, Y)
+                    _, loss, aux = model(X, Y, return_aux=True)
                 # scale so the summed gradients equal the gradient of the mean loss over the full batch
                 loss = loss / grad_accum_steps
-                loss_accum += loss.detach()
-                loss.backward()
+                loss_accum += loss.detach()  # logged loss stays the plain cross-entropy, comparable to dense runs
+                for k in aux_accum:
+                    aux_accum[k] += aux[k].detach() / grad_accum_steps
+                # the router's balancing losses are trained together with the LM loss
+                (loss + aux["aux_loss"] / grad_accum_steps).backward()
             if ddp:
                 # average the logged loss over ranks (gloo has no AVG op, so sum and divide)
                 dist.all_reduce(loss_accum, op=dist.ReduceOp.SUM)
@@ -481,9 +530,17 @@ def main(cfg):
                     running_mfu = mfu if running_mfu == -1.0 else 0.9 * running_mfu + 0.1 * mfu
                 tokens_per_sec = cfg.total_batch_size / dt
                 mfu_str = f"{running_mfu * 100:.2f}%" if running_mfu >= 0 else "n/a"
+                # print(
+                #     f"epoch {epoch} | step {iter_num} | loss {lossf:.4f} | lr {lr:.4e} | norm {normf:.4f} | "
+                #     f"dt {dt * 1000:.2f}ms | tok/s {tokens_per_sec:,.0f} | mfu {mfu_str}"
+                # )
+                moe_str = (
+                    f" | lb {aux_accum['lb_loss'].item():.3f} | drop {aux_accum['drop_frac'].item() * 100:.1f}%"
+                    if model_args["mlp"] == "moe" else ""
+                )
                 print(
                     f"epoch {epoch} | step {iter_num} | loss {lossf:.4f} | lr {lr:.4e} | norm {normf:.4f} | "
-                    f"dt {dt * 1000:.2f}ms | tok/s {tokens_per_sec:,.0f} | mfu {mfu_str}"
+                    f"dt {dt * 1000:.2f}ms | tok/s {tokens_per_sec:,.0f} | mfu {mfu_str}{moe_str}"
                 )
                 if use_wandb:
                     metrics = {
@@ -498,6 +555,8 @@ def main(cfg):
                         "train/tokens_per_sec": tokens_per_sec,
                         "train/step_time_ms": dt * 1000,
                     }
+                    if model_args["mlp"] == "moe":
+                        metrics.update({f"train/{k}": v.item() for k, v in aux_accum.items()})
                     if running_mfu >= 0:
                         metrics["train/mfu"] = running_mfu * 100  # as a percentage
                     if device_type == "cuda":
@@ -511,8 +570,15 @@ def main(cfg):
             end_of_epoch = iter_num == (epoch + 1) * steps_per_epoch #if we are at last step in epoch
             if end_of_epoch or (cfg.eval_interval > 0 and iter_num % cfg.eval_interval == 0):
                 if master_process:
-                    losses = estimate_loss(eval_model, eval_loaders, cfg.eval_iters, ctx, device)
-                    is_best = losses["val"] < best_val_loss
+                    losses = estimate_loss(eval_model, eval_loaders, cfg.eval_iters, ctx, device) # evalmodel copies the reference of the model,as is the case with all python assignments
+                    # is_best = losses["val"] < best_val_loss
+                    # if is_best:
+                    #     best_val_loss, best_epoch, best_iter = losses["val"], epoch, iter_num
+                    # checkpoint only every ckpt_interval steps (0: at every eval, the old behaviour): a ~6 GB
+                    # MoE ckpt.pt every 100 steps would hit Drive's 750 GB/day upload cap
+                    save_now = end_of_epoch or cfg.ckpt_interval <= 0 or iter_num % cfg.ckpt_interval == 0
+                    # best only counts checkpointed evals, so best_val_loss always matches the weights in best.pt
+                    is_best = save_now and losses["val"] < best_val_loss
                     if is_best:
                         best_val_loss, best_epoch, best_iter = losses["val"], epoch, iter_num
                     label = f"epoch {epoch} done" if end_of_epoch else f"step {iter_num} eval"
@@ -536,6 +602,9 @@ def main(cfg):
                             "eval/best_step": best_iter,
                         })
 
+                    if not save_now:
+                        t0 = time.time()  # keep evaluation out of the next step's timing
+                        continue
                     checkpoint = {
                         "model": raw_model.state_dict(),
                         "optimizer": optimizer.state_dict(),

@@ -1,6 +1,6 @@
 # nanogpt_project
 
-A GPT-2 (124M) language model trained from scratch in PyTorch, with a resumable training script, HellaSwag evaluation and sampling. The model can switch between GPT-2-style blocks and LLaMA-style blocks (RMSNorm, SwiGLU, RoPE).
+A GPT-2 (124M) language model trained from scratch in PyTorch, with a resumable training script, HellaSwag evaluation and sampling. The model can switch between GPT-2-style blocks and LLaMA-style blocks (RMSNorm, SwiGLU, RoPE), and between a dense MLP and a mixture of experts. Run 4 scales it up to a 498M-parameter MoE (201M active per token) trained on 9B tokens, reaching val loss 2.830 and HellaSwag 35.8%.
 Built following Andrej Karpathy's [nanoGPT](https://github.com/karpathy/nanoGPT) and his [build-nanogpt](https://github.com/karpathy/build-nanogpt) GPT-2 (124M) reproduction, then extended with LLaMA-style blocks, resumable mid-epoch checkpoints,kv-cache and the data-repetition experiment below.
 
 
@@ -81,11 +81,11 @@ Three runs with the same compute (14,190 optimizer steps × 524,288 tokens = **7
 
 ### Side by side
 
-| run | val loss | Δ vs baseline | train − val gap | HellaSwag acc_norm |
-|---|---|---|---|---|
-| 1. GPT-2-style, 3 epochs | 3.0931 | — | −0.060 | 0.3014 |
-| 2. LLaMA-style, 3 epochs | 3.0548 | −0.0383 | −0.061 | 0.3042 |
-| 3. LLaMA-style, 1 epoch | **3.0462** | **−0.0469** | −0.022 | 0.3056 |
+| run | val loss | Δ vs baseline | train − val gap | val top-5 acc | HellaSwag acc_norm |
+|---|---|---|---|---|---|
+| 1. GPT-2-style, 3 epochs | 3.0931 | — | −0.060 | 63.87% | 0.3014 |
+| 2. LLaMA-style, 3 epochs | 3.0548 | −0.0383 | −0.061 | 64.40% | 0.3042 |
+| 3. LLaMA-style, 1 epoch | **3.0462** | **−0.0469** | −0.022 | **64.51%** | 0.3056 |
 
 ### Findings
 
@@ -114,6 +114,106 @@ Three runs with the same compute (14,190 optimizer steps × 524,288 tokens = **7
 2. **Train:** `python -u train.py`, with a new `out_dir` and `wandb_run_name` per run.
 3. **Evaluate:** `python hellaswag.py --ckpt <out_dir>/best.pt`. Probe generations come from `Test_files/prompts.py`.
 
+## Run 4: scaling up with a mixture of experts
+
+Runs 1–3 showed LLaMA-style blocks and fresh data both help at 124M. Run 4 keeps those two choices and adds capacity: a wider model whose every MLP is a mixture of experts (MoE), trained once over 9.03B fresh tokens.
+
+![Run 4 training curves (W&B)](results/run4_wandb.png)
+
+*Top: validation loss, training throughput, training loss. Bottom: gradient norm, learning rate, perplexity / top-5. x-axis: optimizer step.*
+
+What the curves show:
+- **Smooth losses, no spikes.** Val and train loss fall together for the whole run, with no divergence or loss spikes after warmup.
+- **The gradient norm settled within the first ~1k steps.** It spiked briefly during warmup, as is normal, then stayed flat and low (~0.2 late in training).
+- **The LR schedule ran as configured:** linear warmup to 4e-4 over 430 steps, then cosine decay to 4e-5 at step 17,226.
+- **Throughput jumped at step ~13,000.** Training resumed there on a different GPU: ~105k tokens/s on the A100, ~150k tokens/s on the RTX PRO 6000 (G4). The short dips are session restarts and `torch.compile` warmup.
+
+### What changed vs Run 3
+
+| | Run 3 | Run 4 |
+|---|---|---|
+| width / heads | 768 / 12 | **1,024 / 16** (head size 64 in both) |
+| MLP | dense SwiGLU (hidden 2,048) | **MoE: 8 SwiGLU experts (hidden 1,344 each), top-2 routing** |
+| parameters, total | 123.7M | **498.4M** |
+| parameters used per token | 123.7M | **201.1M** |
+| training data | 7.44B tokens, FineWeb-Edu `sample-10BT` | **9.03B tokens**, FineWeb-Edu `sample-100BT` (12 shards) |
+| tokens per active parameter | ~60 | ~45 |
+| LR | 6e-4 → 6e-5, 5% warmup | 4e-4 → 4e-5, 2.5% warmup |
+| micro-batch × grad accum | 64 × 8 | 32 × 16 (still 524,288 tokens per step) |
+| GPU | A100 | A100, then RTX PRO 6000 Blackwell (Colab "G4") |
+
+Everything else is shared with Runs 1–3: 12 layers, context 1,024, the AdamW settings, bf16 + `torch.compile`, seed 1337, one epoch. **The val loss is directly comparable:** Run 4 uses the same `val.bin` byte for byte, with its documents excluded from the training shards, and evaluates the same first 1,280 val sequences (40 batches × 32 vs 20 × 64).
+
+**How the MoE layer works** (`MoEMLP` in `model.py`):
+- A linear router scores the 8 experts for every token. The token goes to its top 2, and their outputs are mixed with the renormalised router probabilities.
+- The expert hidden size is set so that 2 experts cost about the same as one dense SwiGLU: dense hidden 2,752 / 2 = 1,376, floored to a multiple of 64 → 1,344. So a token costs about the same compute as in a dense 1024-wide model, while the layer holds 4× the parameters.
+- Training uses a fixed capacity per expert (1.25 × its fair share of tokens), so every tensor shape is static, which keeps `torch.compile` fast. Assignments over capacity skip the MLP and pass through the residual connection. Evaluation never drops tokens.
+- Two auxiliary losses keep routing healthy:
+  - a load-balancing loss (weight 0.01, Switch Transformer style), so all experts get used;
+  - a router z-loss (weight 0.001, ST-MoE), which keeps the router logits small.
+
+### Scorecard
+
+**Run 4: MoE 8 × top-2, 1024 wide, 1 epoch of 9B tokens**
+
+| metric | value |
+|---|---|
+| architecture | RMSNorm, RoPE, MoE of SwiGLU experts (8 experts, top-2, capacity factor 1.25) |
+| parameters | 498.38M total, **201.11M active per token** |
+| data | FineWeb-Edu `sample-100BT`, 9.03B unique tokens × 1 epoch |
+| steps | 17,226 (430 warmup) |
+| final train loss | 2.7783 |
+| val loss | **2.8297** (perplexity 16.94) |
+| val top-5 next-token accuracy | 67.33% |
+| HellaSwag acc_norm | **0.3577** |
+| HellaSwag acc | 0.3145 |
+| routing balance (load-balancing loss, 1.0 = perfectly even) | ~1.00 late in training |
+| tokens dropped by expert capacity | 0.2–0.4% late in training |
+| throughput, A100 (steps 0 – ~13,000) | ~5.0 s/step (~105k tokens/s, ~48% MFU) |
+| throughput, RTX PRO 6000 (G4) (steps ~13,000 – 17,226) | ~3.5 s/step (~150k tokens/s) |
+| training time | 26 h 10 min wall clock (W&B runtime, including evals, checkpoints and restarts); ~22 h of step time, over several Colab sessions, each resuming from `ckpt.pt` |
+
+### Run 3 vs Run 4
+
+| run | params (active) | tokens | val loss | perplexity | val top-5 acc | train − val gap | HellaSwag acc_norm |
+|---|---|---|---|---|---|---|---|
+| 3. LLaMA-style, 768 wide, dense | 124M | 7.44B | 3.0462 | 21.04 | 64.51% | −0.022 | 0.3056 |
+| 4. LLaMA-style, 1024 wide, MoE 8 × 2 | 498M (201M) | 9.03B | **2.8297** | **16.94** | **67.33%** | −0.051 | **0.3577** |
+| difference | 4.0× (1.6×) | 1.21× | −0.217 | −19.5% | +2.8 pp | | **+5.2 pp** |
+
+For reference, OpenAI's GPT-2 124M scores ~0.2955 on HellaSwag with this scoring, and GPT-2 350M scores in the high 0.30s.
+
+### Findings
+
+1. **Val loss fell by 0.217 nats** (perplexity −19.5%), about 4.6× the whole gain from Run 1 to Run 3. Several things changed at once: compute per token (1.6×), total parameters (4×), data (1.21×) and LR. So the gain can't be credited to MoE alone. There is no dense 1024-wide control run.
+2. **HellaSwag finally separates models.** +5.2 percentage points over Run 3, where Runs 1–3 were all within 0.42 pp of each other. The standard error per model at 10,042 examples is ~0.48 pp, so this gap is far outside the noise. At ~200M active parameters the model has moved off HellaSwag's floor.
+3. **Routing stayed healthy for the whole run.** The load-balancing loss settled at ~1.00, its minimum when every expert gets an equal share, and late in training only 0.2–0.4% of expert assignments overflowed capacity. No expert collapsed.
+4. **MoE is slower per step than its FLOP count suggests.** The router, the scatter of tokens into per-expert batches and the gather back all add work that dense layers don't have. One fix made skewed routing much cheaper. Each dropped assignment now gets its own trash row. With one shared trash row, the backward pass sent tens of thousands of atomic adds to that single row. In a micro-benchmark, that cut a skewed-routing step from 26.2 to 13.9 ms. The full model ran at ~48% MFU on an A100.
+5. **The newer GPU was cheaper per token.** The RTX PRO 6000 Blackwell ran ~1.43× the A100's tokens/s (150k vs 105k), and cost slightly fewer Colab compute units per hour (12.35 vs ~13), so a token cost about a third less. The `mfu` column in the logs is computed against the A100's peak, so it overstates the G4's MFU.
+6. **The train − val gap is wider than Run 3's, even though both saw every token once.** It's −0.051 vs −0.022. Two explanations fit:
+   - The 4× larger model may keep more of text it has seen only once.
+   - The training text comes from `sample-100BT` and the val text from `sample-10BT`, and the two samples may differ slightly in difficulty.
+
+   Evaluating on one of the 8 shards Run 4 never trained on would tell these apart.
+7. **The token budget was set by compute, not data.** `prepare_fineweb_shards.py` wrote ~15B tokens, but the Colab budget covered ~31 A100-hours, so the run used the first 12 of 20 shards (9.03B tokens, ~45 tokens per active parameter).
+
+### Limitations
+
+- One seed, and no dense control at 1024 wide, so the MoE's own contribution is not isolated.
+- As in Runs 1–3, val loss uses ~1.3M tokens of the 10M-token val set.
+- HellaSwag is still the only downstream benchmark.
+
+### Reproduce
+
+1. **Data** (on Colab; writes one shard per source parquet file and copies each to Drive as soon as it's done):
+   ```
+   python prepare_fineweb_shards.py --drive-dir /content/drive/MyDrive/nanogpt_data/fineweb15b \
+         --old-val /content/drive/MyDrive/nanogpt_data/fineweb/val.bin
+   ```
+   Copy the first 12 shards (`train_0000.bin` … `train_0011.bin`) and `val.bin` to `/content/data/fineweb15b`. `train.py` reads every file matching `train_files = "train_*.bin"`.
+2. **Train:** the current defaults in `config/train_config.py` are Run 4's settings. Run 4 used `ckpt_interval = 300`. From the second session on, set `init_from = "resume"`.
+3. **Evaluate:** `python hellaswag.py --ckpt <out_dir>/best.pt` (~6 min on the G4). The result is in `results/hellaswag_moe.json`.
+
 ---
 
 ## Code
@@ -122,16 +222,17 @@ Three runs with the same compute (14,190 optimizer steps × 524,288 tokens = **7
 
 ```
 nanogpt_project/
-├── model.py              GPT model: GPTConfig, attention (with KV cache), MLP, blocks, generate()
-├── dataset.py            token files or a text file (GPT-2 BPE), train/val split, DataLoaders
+├── model.py              GPT model: GPTConfig, attention (with KV cache), dense MLPs, MoE (MoEMLP), blocks, generate()
+├── dataset.py            token files, shard globs or a text file (GPT-2 BPE), train/val split, resumable DataLoaders
 ├── train.py              training loop: bf16 autocast, grad accumulation, DDP, W&B, checkpoints, resume
 ├── sample.py             generate text from a checkpoint or from OpenAI GPT-2 weights
 ├── hellaswag.py          HellaSwag accuracy of a checkpoint (acc and acc_norm)
-├── prepare_fineweb.py    download and tokenize FineWeb-Edu into data/fineweb/
+├── prepare_fineweb.py    download and tokenize FineWeb-Edu into data/fineweb/ (Runs 1–3)
+├── prepare_fineweb_shards.py  Run 4 data: ~15B tokens as train_XXXX.bin shards, same val.bin
 ├── config/
 │   ├── train_config.py   every setting for train.py (TrainConfig)
 │   └── sample_config.py  every setting for sample.py (SampleConfig)
-├── Test_files/           prompts.py (probe prompts), smokeTest.py, test_kv.py
+├── Test_files/           prompts.py (probe prompts), smokeTest.py, test_kv.py, moe_bench.py
 ├── unitTests/            pytest suite for model, sample and train
 ├── results/              HellaSwag JSONs and probe generations
 └── requirements.txt
@@ -175,12 +276,14 @@ for epoch in range(start_epoch, max_epochs):          # one pass over the traini
 
 ### Checkpoints
 
-At every evaluation (`eval_interval = 100` steps) and at the end of every epoch, rank 0 writes to `out_dir`:
+Every `ckpt_interval` steps (0: at every evaluation) and at the end of every epoch, rank 0 writes to `out_dir`:
 
-| file | written | contents | size (124M) | used by |
-|---|---|---|---|---|
-| `ckpt.pt` | every evaluation, overwritten | weights + AdamW state + config, step, best val loss, W&B run id | ~1.4 GB | resuming |
-| `best.pt` | when val loss reaches a new low | weights + architecture + config, step, val loss | ~475 MB | `sample.py`, `hellaswag.py` |
+| file | written | contents | size (124M) | size (Run 4) | used by |
+|---|---|---|---|---|---|
+| `ckpt.pt` | every checkpoint, overwritten | weights + AdamW state + config, step, best val loss, W&B run id | ~1.4 GB | ~6.0 GB | resuming |
+| `best.pt` | when a checkpointed val loss reaches a new low | weights + architecture + config, step, val loss | ~475 MB | ~2.0 GB | `sample.py`, `hellaswag.py` |
+
+Runs 1–3 checkpointed at every evaluation. Run 4 checkpointed every 300 steps, because a 6 GB `ckpt.pt` every 100 steps would hit Google Drive's 750 GB/day upload limit. "Best" only counts checkpointed evaluations, so the val loss stored in `best.pt` always belongs to the weights in it.
 
 **One file per checkpoint.** Each `.pt` file is a single `torch.save` of a dict that holds both the architecture (`model_args`, the `GPTConfig` fields) and the weights (`model`, the state dict). Hugging Face instead splits these into two files (`config.json` + `model.safetensors`). Loading with `GPT.from_checkpoint` builds the model from `model_args`, then loads the state dict with `weights_only=True`. The GPT class code is still required. `best.pt` is smaller because it has no optimizer moments, and the tied `wte`/`lm_head` weight is stored once.
 
@@ -190,7 +293,7 @@ Every save goes to a temporary file first and is then renamed, so a crash mid-sa
 
 Set `init_from = "resume"` and run `train.py` again. Training continues from the step of the last checkpoint, with the same LR schedule, optimizer state, data order and W&B run. The already-trained batches of the current epoch are skipped, which takes a few minutes of silence after the "skipping" line.
 
-The config is first compared with the one saved in the checkpoint. Any difference in architecture, data, batch sizes, optimizer or LR schedule stops the resume with a list of every mismatch. These settings may change: `out_dir`, `data_dir`, `log_interval`, `eval_interval`, `eval_iters`, `eval_only`, `wandb_*`, `max_epochs`, `num_workers`, `backend`, `device`, `dtype`, `compile`. Changing `max_epochs` also stretches the cosine schedule.
+The config is first compared with the one saved in the checkpoint. Any difference in architecture, data, batch sizes, optimizer or LR schedule stops the resume with a list of every mismatch. These settings may change: `out_dir`, `data_dir`, `log_interval`, `eval_interval`, `eval_iters`, `eval_only`, `wandb_*`, `max_epochs`, `num_workers`, `backend`, `device`, `dtype`, `compile`, `ckpt_interval`, `train_files`. The number of GPUs may change too: a single-GPU checkpoint resumes under `torchrun`. Changing `max_epochs` also stretches the cosine schedule.
 
 ### Sample and evaluate
 
@@ -214,3 +317,4 @@ python hellaswag.py --ckpt out/best.pt            # ~2 min on an A100 for the fu
 - **Architecture:** GPT-2 (Radford et al., 2019); LLaMA-style blocks from [LLaMA](https://arxiv.org/abs/2302.13971) (Touvron et al., 2023): [RMSNorm](https://arxiv.org/abs/1910.07467) (Zhang & Sennrich, 2019), [SwiGLU](https://arxiv.org/abs/2002.05202) (Shazeer, 2020), [RoPE](https://arxiv.org/abs/2104.09864) (Su et al., 2021).
 - **Training setup:** hyperparameters from [GPT-3](https://arxiv.org/abs/2005.14165) (Brown et al., 2020); token budget from [Chinchilla](https://arxiv.org/abs/2203.15556) (Hoffmann et al., 2022).
 - **Data repetition:** [Scaling Data-Constrained Language Models](https://arxiv.org/abs/2305.16264) (Muennighoff et al., 2023).
+- **Mixture of experts:** top-k routing from [Outrageously Large Neural Networks](https://arxiv.org/abs/1701.06538) (Shazeer et al., 2017); load-balancing loss and capacity factor from [Switch Transformers](https://arxiv.org/abs/2101.03961) (Fedus et al., 2021); router z-loss from [ST-MoE](https://arxiv.org/abs/2202.08906) (Zoph et al., 2022); 8 SwiGLU experts with top-2 routing as in [Mixtral](https://arxiv.org/abs/2401.04088) (Jiang et al., 2024).

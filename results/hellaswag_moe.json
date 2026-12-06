@@ -1,0 +1,9 @@
+{
+  "checkpoint": "/content/drive/MyDrive/nanogpt_out/fineweb_moe_1024d_8x2/best.pt",
+  "step": 17226,
+  "val_loss": 2.8297,
+  "examples": 10042,
+  "acc": 0.3145,
+  "acc_norm": 0.3577,
+  "minutes": 5.7
+}

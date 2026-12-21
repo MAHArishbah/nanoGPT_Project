@@ -15,6 +15,7 @@ class EngineConfig:
     enable_chunked_prefill: bool = True  # split long prompts across steps so decodes are never stalled
     enable_prefix_caching: bool = True  # reuse the KV of identical full prompt blocks across requests
     num_spec_tokens: int = 0  # speculative decoding: draft tokens proposed per step (needs a draft model)
+    loop_r: int = 0  # looped models only: recurrence steps; 0 -> model.config.loop_r_infer
 
 
 @dataclass

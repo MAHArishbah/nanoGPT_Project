@@ -1,0 +1,108 @@
+{
+  "ok": true,
+  "args": {
+    "data": "/mnt/e/AI_ML/Prac/NanoGpt/shakespeare_input.txt",
+    "out": "results/res_D7_1337.json.tmp",
+    "seed": 1337,
+    "steps": 300,
+    "eval_interval": 50,
+    "eval_batches": 16,
+    "batch_size": 16,
+    "block_size": 128,
+    "lr": 0.001,
+    "muon_lr": 0.02,
+    "threads": 2,
+    "opt": "muon",
+    "sched": "wsd",
+    "bias_gamma": 0.01,
+    "qk_norm": true,
+    "vres": true,
+    "relu2": false,
+    "moe": true,
+    "n_layer": 7,
+    "gated_attn": false,
+    "muon_scale": "jordan",
+    "loop": "none",
+    "prelude": 1,
+    "recur": 2,
+    "coda": 1,
+    "r_train": "1,2,3,4",
+    "r_eval": "1,2,4,8",
+    "bptt": 2,
+    "check": false
+  },
+  "n_params": 5776422,
+  "eff_depth": 7.0,
+  "final_val_loss": 1.66583,
+  "final_train_loss": 1.65814,
+  "val_240": {
+    "raw": 1.7498,
+    "ema": 1.71933,
+    "lawa": 1.71252
+  },
+  "final": {
+    "raw": 1.66583,
+    "ema": 1.66741,
+    "lawa": 1.66744
+  },
+  "wall_s": 929.3,
+  "tokens_per_sec": 661.1,
+  "moe_max_over_mean_load": 1.141,
+  "curve": [
+    {
+      "step": 0,
+      "val_loss": 4.38682,
+      "ema_val_loss": null,
+      "lawa_val_loss": null
+    },
+    {
+      "step": 50,
+      "val_loss": 2.28007,
+      "ema_val_loss": 2.44433,
+      "lawa_val_loss": 2.31567,
+      "elapsed_s": 138.6
+    },
+    {
+      "step": 100,
+      "val_loss": 1.98752,
+      "ema_val_loss": 2.091,
+      "lawa_val_loss": 2.00924,
+      "elapsed_s": 325.27
+    },
+    {
+      "step": 150,
+      "val_loss": 1.84982,
+      "ema_val_loss": 1.87797,
+      "lawa_val_loss": 1.83399,
+      "elapsed_s": 480.16
+    },
+    {
+      "step": 200,
+      "val_loss": 1.7874,
+      "ema_val_loss": 1.76928,
+      "lawa_val_loss": 1.75066,
+      "elapsed_s": 614.89
+    },
+    {
+      "step": 240,
+      "val_loss": 1.7498,
+      "ema_val_loss": 1.71933,
+      "lawa_val_loss": 1.71252,
+      "elapsed_s": 726.69
+    },
+    {
+      "step": 250,
+      "val_loss": 1.73166,
+      "ema_val_loss": 1.70906,
+      "lawa_val_loss": 1.70387,
+      "elapsed_s": 766.03
+    },
+    {
+      "step": 300,
+      "val_loss": 1.66583,
+      "ema_val_loss": 1.66741,
+      "lawa_val_loss": 1.66744,
+      "elapsed_s": 929.3
+    }
+  ]
+}

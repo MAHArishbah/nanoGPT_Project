@@ -9,6 +9,7 @@ rebuild a model from a training checkpoint and generate text.
 
 import inspect
 import math
+from contextlib import nullcontext
 from dataclasses import dataclass
 import torch
 import torch.nn as nn
@@ -30,13 +31,26 @@ class GPTConfig:
     # mlp: str = "gelu"  # 'gelu' (like GPT-2) or 'swiglu' (LLaMA-style gated MLP)
     mlp: str = "gelu"  # 'gelu' (like GPT-2), 'swiglu' (LLaMA-style gated MLP) or 'moe' (mixture of SwiGLU experts)
     pos_emb: str = "learned"  # 'learned' (GPT-2's position table, wpe) or 'rope' (rotary, LLaMA-style)
+    qk_norm: bool = False  # RMSNorm on q and k per head (learnable gain) before RoPE
+    value_residual: bool = False  # mix each layer's values with layer 0's values via a learnable scalar v_lambda (arXiv 2410.17897)
     # mixture of experts, only used when mlp == 'moe'
     n_expert: int = 8  # experts per MoE layer
     n_expert_active: int = 2  # experts each token is routed to (top-k)
-    moe_hidden: int = 0  # hidden size of one expert; 0: the SwiGLU hidden size / n_expert_active, so the active FLOPs match a dense SwiGLU
+    moe_hidden: int = 0  # hidden size of one routed expert; 0: auto (split dense SwiGLU hidden across active experts, halved if shared experts are used)
+    moe_shared_experts: int = 0  # dense SwiGLU experts every token runs through (added to routed output); 0: off
+    moe_shared_hidden: int = 0  # hidden size of one shared expert; 0: auto (half of dense SwiGLU hidden, rounded to 64)
     capacity_factor: float = 1.25  # training only: each expert takes at most capacity_factor * fair share of tokens, the rest skip the MLP
+    moe_balance: str = "aux_loss"  # 'aux_loss' (Switch load-balancing loss) or 'aux_free'
+                                   # (DeepSeek-V3: per-expert selection bias, updated every optimizer step)
+    moe_router: str = "softmax"  # router scores: 'softmax' (current) or 'sigmoid' (DeepSeek-V3 / my stack_exp.py prototype)
     moe_aux_loss_coef: float = 0.01  # weight of the load-balancing loss (Switch Transformer)
     moe_z_loss_coef: float = 0.001  # weight of the router z-loss (ST-MoE), keeps router logits small
+    # looped transformer (additive re-injection, run6_ablation.py --loop add)
+    loop: str = "none"          # 'none' or 'add' (looped transformer, additive re-injection; run6_ablation.py --loop add)
+    loop_prelude: int = 0       # blocks run once before the loop
+    loop_recur: int = 0         # blocks repeated r times
+    loop_coda: int = 0          # blocks run once after the loop
+    loop_r_infer: int = 2       # r used whenever forward() isn't given one: validation, HellaSwag, sampling, SFT, inference
 
 
 
@@ -121,7 +135,7 @@ class KVCache:
 class CausalSelfAttention(nn.Module):
     """Multi-head masked self-attention: each position attends only to itself and earlier positions."""
 
-    def __init__(self, config):
+    def __init__(self, config, layer_idx=0):
         """Build the fused q/k/v projection, the output projection and the dropout layers."""
         super().__init__()
         assert config.n_embd % config.n_head == 0, "n_embd must be divisible by n_head"
@@ -135,6 +149,15 @@ class CausalSelfAttention(nn.Module):
         self.n_head = config.n_head
         self.n_embd = config.n_embd
         self.dropout = config.dropout
+        self.layer_idx = layer_idx
+        self.qk_norm = config.qk_norm
+        self.value_residual = config.value_residual
+        if config.qk_norm:
+            head_size = config.n_embd // config.n_head
+            self.q_norm = RMSNorm(head_size)
+            self.k_norm = RMSNorm(head_size)
+        if config.value_residual and layer_idx > 0:
+            self.v_lambda = nn.Parameter(torch.tensor(0.5))
 
         # flash attention (fused kernel) ships with PyTorch >= 2.0
         self.flash = hasattr(torch.nn.functional, "scaled_dot_product_attention")
@@ -148,10 +171,12 @@ class CausalSelfAttention(nn.Module):
                 ),
             )
 
-    def forward(self, x,rope=None,kv_cache=None,layer=0):
+    def forward(self, x, rope=None, kv_cache=None, layer=0, v1=None, return_v1=False):
         """Apply causal self-attention to x of shape (B, T, C); the output has the same shape.
           rope is the (cos, sin) pair of RoPE tables for the T positions, or None for learned positions.
-          kv cache (inference only ) holds the k/v for earlier tokens, layer is this block's index in it"""
+          kv cache (inference only ) holds the k/v for earlier tokens, layer is this block's index in it.
+          v1 (when value_residual is on) is layer 0's value tensor for the current tokens; with return_v1=True,
+          returns (y, v1)."""
         B, T, C = x.size()  # batch size, sequence length, embedding dimension (n_embd)
         past=kv_cache.pos if kv_cache is not None else 0 #tokens already in cache
 
@@ -160,6 +185,15 @@ class CausalSelfAttention(nn.Module):
         k = k.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)  # (B, nh, T, hs)
         q = q.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)  # (B, nh, T, hs)
         v = v.view(B, T, self.n_head, C // self.n_head).transpose(1, 2)  # (B, nh, T, hs)
+        if self.qk_norm:
+            q = self.q_norm(q)
+            k = self.k_norm(k)
+        if self.value_residual:
+            if self.layer_idx == 0:
+                v1 = v
+            else:
+                assert v1 is not None, "value_residual requires layer-0 values v1"
+                v = (self.v_lambda * v + (1.0 - self.v_lambda) * v1).type_as(v)
         if rope is not None:
         # rotate q and k by their positions, so q . k depends on how far apart the two tokens are
             cos, sin = rope
@@ -167,7 +201,7 @@ class CausalSelfAttention(nn.Module):
             k = apply_rope(k, cos, sin)
         if kv_cache is not None:
             assert past == 0 or T==1 , 'with a non empty kv cache feed one token at a time'
-            #cache after rope , so cached keys are never rotated twice, attend over past plus new keys
+            #cache after rope (and qk_norm / value_residual), so cached k/v are never rotated or mixed twice
             k,v=kv_cache.update(layer,k,v) #(B,nh,past+ T,hs)
 
 
@@ -189,6 +223,8 @@ class CausalSelfAttention(nn.Module):
 
         # output projection
         y = self.resid_dropout(self.c_proj(y))
+        if return_v1:
+            return y, v1
         return y
 
 
@@ -214,12 +250,13 @@ class MLP(nn.Module):
 class SwiGLUMLP(nn.Module):
     """Gated feed-forward network (SwiGLU, as in LLaMA): SiLU(gate) * up, project back, dropout."""
 
-    def __init__(self, config):
+    def __init__(self, config, hidden=None):
         """Build the fused gate/up projection, the output projection and dropout."""
         super().__init__()
         #costs 3dh. equilising , we get 8d/3 , so the three matrices hold as many weights as GELU's two;
         # rounded up to a multiple of 64 for fast matmuls (768 -> 2048 exactly)
-        hidden = 64 * math.ceil(8 * config.n_embd / 3 / 64)
+        if hidden is None:
+            hidden = 64 * math.ceil(8 * config.n_embd / 3 / 64)
         # one Linear computes the gate and the up projection in a single matmul
         self.c_fc = nn.Linear(config.n_embd, 2 * hidden, bias=config.bias)
         self.c_proj = nn.Linear(hidden, config.n_embd, bias=config.bias)
@@ -234,13 +271,29 @@ class SwiGLUMLP(nn.Module):
         return x
 
 def moe_hidden_size(config):
-    """Hidden size of one expert: config.moe_hidden, or by default the dense SwiGLU hidden size split over
-    the active experts (floored to a multiple of 64), so a token costs about as much as in a dense SwiGLU.
-    1024d, top-2: 2752 / 2 = 1376 -> 1344."""
+    """Hidden size of one routed expert: config.moe_hidden, or by default the dense SwiGLU hidden size
+    split over the active experts so a token costs about as much as in a dense SwiGLU.
+    - Without shared experts (moe_shared_experts == 0): dense / n_expert_active, floored to a multiple
+      of 64 (1024d, top-2: 2752 / 2 = 1376 -> 1344).
+    - With shared experts (moe_shared_experts > 0): dense / (2 * n_expert_active), rounded to a multiple
+      of 64, since the shared expert takes the other half (1024d, top-2: 2752 / 4 = 688 -> 704;
+      768d, top-2: 2048 / 4 = 512)."""
     if config.moe_hidden > 0:
         return config.moe_hidden
     dense = 64 * math.ceil(8 * config.n_embd / 3 / 64)
+    if config.moe_shared_experts > 0:
+        return max(64, 64 * round(dense / (2 * config.n_expert_active) / 64))
     return max(64, 64 * (dense // config.n_expert_active // 64))
+
+
+def moe_shared_hidden_size(config):
+    """Hidden size of one shared expert: config.moe_shared_hidden, or by default half of the dense
+    SwiGLU hidden size (split across moe_shared_experts), rounded to a multiple of 64.
+    1024d, 1 shared: 2752 / 2 = 1376 -> 1408; 768d, 1 shared: 2048 / 2 = 1024."""
+    if config.moe_shared_hidden > 0:
+        return config.moe_shared_hidden
+    dense = 64 * math.ceil(8 * config.n_embd / 3 / 64)
+    return max(64, 64 * round(dense / (2 * config.moe_shared_experts) / 64))
 
 
 class ExpertLinear(nn.Module):
@@ -264,22 +317,42 @@ class MoEMLP(nn.Module):
     and that token just keeps its residual. Eval / inference is dropless, so results never depend on
     what else is in the batch.
 
-    forward returns (y, (lb_loss, z_loss, drop_frac)).
+    # forward returns (y, (lb_loss, z_loss, drop_frac)).
+    forward returns (y, (lb_loss, z_loss, drop_frac, load)).
     """
 
     def __init__(self, config):
         super().__init__()
         assert 1 <= config.n_expert_active <= config.n_expert, "need 1 <= n_expert_active <= n_expert"
+        assert config.moe_shared_experts >= 0, "moe_shared_experts must be >= 0"
+        if config.moe_balance not in ("aux_loss", "aux_free"):
+            raise ValueError(f"unknown moe_balance {config.moe_balance!r}, use 'aux_loss' or 'aux_free'")
+        if config.moe_router not in ("softmax", "sigmoid"):
+            raise ValueError(f"unknown moe_router {config.moe_router!r}, use 'softmax' or 'sigmoid'")
+        if config.moe_router == "sigmoid" and config.moe_balance != "aux_free":
+            raise ValueError("moe_router='sigmoid' requires moe_balance='aux_free'")
         self.n_expert = config.n_expert
         self.top_k = config.n_expert_active
         self.capacity_factor = config.capacity_factor
+        self.n_shared = config.moe_shared_experts
+        self.moe_balance = config.moe_balance
+        self.moe_router = config.moe_router
         hidden = moe_hidden_size(config)
         self.router = nn.Linear(config.n_embd, config.n_expert, bias=False)
+        if self.moe_balance == "aux_free":
+            # DeepSeek-V3: persistent selection-only bias buffer (saved in checkpoints, not a parameter)
+            self.register_buffer("expert_bias", torch.zeros(config.n_expert, dtype=torch.float32))
         # named c_fc / c_proj like the dense MLPs: c_proj gets GPT-2's scaled residual init, and
         # mlp.c_proj.weight.shape[1] is still the hidden size
         self.c_fc = ExpertLinear(config.n_expert, config.n_embd, 2 * hidden)  # fused gate and up, like SwiGLUMLP
         self.c_proj = ExpertLinear(config.n_expert, hidden, config.n_embd)
         self.dropout = nn.Dropout(config.dropout)
+        if self.n_shared > 0:
+            shared_hidden = moe_shared_hidden_size(config)
+            # dense SwiGLU expert(s) run on every token; c_proj gets the same scaled residual init
+            self.shared = SwiGLUMLP(config, hidden=self.n_shared * shared_hidden)
+        else:
+            self.shared = None
 
     def forward(self, x):
         B, T, C = x.size()
@@ -288,9 +361,35 @@ class MoEMLP(nn.Module):
 
         # routing in float32: softmax / top-k on bf16 logits makes the choices noisy
         logits = F.linear(xf.float(), self.router.weight.float())  # (N, E)
-        probs = logits.softmax(dim=-1)
-        top_w, top_i = probs.topk(k, dim=-1)  # (N, k) weights and expert ids
-        top_w = top_w / top_w.sum(dim=-1, keepdim=True)  # the k chosen experts' weights sum to 1
+        # probs = logits.softmax(dim=-1)
+        # # top_w, top_i = probs.topk(k, dim=-1)  # (N, k) weights and expert ids
+        # # top_w = top_w / top_w.sum(dim=-1, keepdim=True)  # the k chosen experts' weights sum to 1
+        # if self.moe_balance == "aux_free":
+        #     # bias affects selection only; mixing weights come from the unbiased probs
+        #     _, top_i = (probs + self.expert_bias.float()).topk(k, dim=-1)
+        #     top_w = probs.gather(-1, top_i)
+        #     top_w = top_w / top_w.sum(dim=-1, keepdim=True)  # the k chosen experts' weights sum to 1
+        # else:
+        #     top_w, top_i = probs.topk(k, dim=-1)  # (N, k) weights and expert ids
+        #     top_w = top_w / top_w.sum(dim=-1, keepdim=True)  # the k chosen experts' weights sum to 1
+        if self.moe_router == "sigmoid":
+            # DeepSeek-V3 / stack_exp.py prototype: sigmoid scores, bias affects selection only
+            scores = torch.sigmoid(logits)  # (N, E) float32
+            _, top_i = (scores + self.expert_bias.float()).topk(k, dim=-1)  # bias only affects selection
+            top_w = scores.gather(-1, top_i)
+            top_w = top_w / (top_w.sum(dim=-1, keepdim=True) + 1e-9)  # prototype's exact normalisation
+            # monitor only: compute lb_loss's P_e from softmax(logits) when logging (0 weight in Run 5)
+            probs = logits.softmax(dim=-1)
+        else:
+            probs = logits.softmax(dim=-1)
+            if self.moe_balance == "aux_free":
+                # bias affects selection only; mixing weights come from the unbiased probs
+                _, top_i = (probs + self.expert_bias.float()).topk(k, dim=-1)
+                top_w = probs.gather(-1, top_i)
+                top_w = top_w / top_w.sum(dim=-1, keepdim=True)  # the k chosen experts' weights sum to 1
+            else:
+                top_w, top_i = probs.topk(k, dim=-1)  # (N, k) weights and expert ids
+                top_w = top_w / top_w.sum(dim=-1, keepdim=True)  # the k chosen experts' weights sum to 1
 
         # capacity: tokens one expert can take. Training: capacity_factor x the fair share N*k/E.
         # Eval: N, the most any expert can get (a token picks an expert at most once), so nothing drops
@@ -323,15 +422,23 @@ class MoEMLP(nn.Module):
         y = out[slot].view(N, k, C)
         y = (y * top_w.unsqueeze(-1).to(y.dtype)).sum(dim=1)  # mix the k expert outputs
         y = self.dropout(y.view(B, T, C))
+        if self.shared is not None:
+            # every token (including ones dropped by expert capacity) gets the shared expert's output
+            y = y + self.shared(x)
 
         # load-balancing loss (Switch): E * sum_e f_e * P_e, f_e = share of assignments sent to e (no grad),
         # P_e = mean router probability of e. 1.0 when perfectly balanced, larger when experts are favoured
-        f = onehot.float().mean(dim=0)
+        onehot_f = onehot.float()
+        # f = onehot.float().mean(dim=0)
+        f = onehot_f.mean(dim=0)
         P = probs.mean(dim=0)
         lb_loss = E * (f * P).sum()
         z_loss = torch.logsumexp(logits, dim=-1).square().mean()  # router z-loss (ST-MoE)
         drop_frac = 1.0 - keep.float().mean()
-        return y, (lb_loss, z_loss, drop_frac.detach())
+        # per-expert assignment counts before capacity drop (float32, detached; avoids torch.bincount for compile)
+        load = onehot_f.sum(dim=0).detach()
+        # return y, (lb_loss, z_loss, drop_frac.detach())
+        return y, (lb_loss, z_loss, drop_frac.detach(), load)
 
 
 def make_mlp(config):
@@ -351,11 +458,11 @@ def make_mlp(config):
 class Block(nn.Module):
     """One pre-norm transformer block: attention then MLP, each added to the residual stream."""
 
-    def __init__(self, config):
+    def __init__(self, config, layer_idx=0):
         """Build the two LayerNorms, the attention layer and the MLP."""
         super().__init__()
         self.ln_1 = make_norm(config=config)
-        self.attn = CausalSelfAttention(config)
+        self.attn = CausalSelfAttention(config, layer_idx=layer_idx)
         self.ln_2 = make_norm(config=config)
         self.mlp = make_mlp(config)
         self.is_moe = config.mlp == "moe"
@@ -365,10 +472,14 @@ class Block(nn.Module):
     #     x = x + self.attn(self.ln_1(x),rope,kv_cache,layer)
     #     x = x + self.mlp(self.ln_2(x))
     #     return x
-    def forward(self, x, rope=None, kv_cache=None, layer=0, aux=None):
+    def forward(self, x, rope=None, kv_cache=None, layer=0, aux=None, v1=None, return_v1=False):
         """Run x through attention (tokens communicate) then the MLP (each token computes).
         With an MoE MLP, its (lb_loss, z_loss, drop_frac) are appended to the list aux when one is given."""
-        x = x + self.attn(self.ln_1(x), rope, kv_cache, layer)
+        if return_v1:
+            a, v1 = self.attn(self.ln_1(x), rope, kv_cache, layer, v1=v1, return_v1=True)
+        else:
+            a = self.attn(self.ln_1(x), rope, kv_cache, layer, v1=v1)
+        x = x + a
         if self.is_moe:
             y, stats = self.mlp(self.ln_2(x))
             if aux is not None:
@@ -376,6 +487,8 @@ class Block(nn.Module):
             x = x + y
         else:
             x = x + self.mlp(self.ln_2(x))
+        if return_v1:
+            return x, v1
         return x
 
 
@@ -389,18 +502,46 @@ class GPT(nn.Module):
         assert config.block_size is not None
         if config.pos_emb not in ("learned", "rope"):
             raise ValueError(f"unknown pos_emb {config.pos_emb!r}, use 'learned' or 'rope'")
+        if config.moe_router not in ("softmax", "sigmoid"):
+            raise ValueError(f"unknown moe_router {config.moe_router!r}, use 'softmax' or 'sigmoid'")
+        if config.moe_router == "sigmoid" and (config.mlp != "moe" or config.moe_balance != "aux_free"):
+            raise ValueError("moe_router='sigmoid' requires mlp='moe' and moe_balance='aux_free'")
+        if config.loop not in ("none", "add"):
+            raise ValueError(f"unknown loop {config.loop!r}, use 'none' or 'add'")
+        if config.loop == "add":
+            if config.loop_prelude + config.loop_recur + config.loop_coda != config.n_layer:
+                raise ValueError(
+                    f"loop_prelude ({config.loop_prelude}) + loop_recur ({config.loop_recur}) + "
+                    f"loop_coda ({config.loop_coda}) must equal n_layer ({config.n_layer})"
+                )
+            if config.loop_recur < 1:
+                raise ValueError(f"loop_recur ({config.loop_recur}) must be >= 1 when loop='add'")
+            if config.loop_r_infer < 1:
+                raise ValueError(f"loop_r_infer ({config.loop_r_infer}) must be >= 1 when loop='add'")
 
         self.config = config
 
-        self.transformer = nn.ModuleDict(
-            dict(
-                wte=nn.Embedding(config.vocab_size, config.n_embd),  # token embeddings
-                wpe=nn.Embedding(config.block_size, config.n_embd) if config.pos_emb == "learned" else None,  # position embeddings
-                drop=nn.Dropout(config.dropout),
-                h=nn.ModuleList([Block(config) for _ in range(config.n_layer)]),
-                ln_f=make_norm(config),
-            )
+        # self.transformer = nn.ModuleDict(
+        #     dict(
+        #         wte=nn.Embedding(config.vocab_size, config.n_embd),  # token embeddings
+        #         wpe=nn.Embedding(config.block_size, config.n_embd) if config.pos_emb == "learned" else None,  # position embeddings
+        #         drop=nn.Dropout(config.dropout),
+        #         h=nn.ModuleList([Block(config, layer_idx=i) for i in range(config.n_layer)]),
+        #         ln_f=make_norm(config),
+        #     )
+        # )
+        transformer_modules = dict(
+            wte=nn.Embedding(config.vocab_size, config.n_embd),  # token embeddings
+            wpe=nn.Embedding(config.block_size, config.n_embd) if config.pos_emb == "learned" else None,  # position embeddings
+            drop=nn.Dropout(config.dropout),
+            h=nn.ModuleList([Block(config, layer_idx=i) for i in range(config.n_layer)]),
+            ln_f=make_norm(config),
         )
+        if config.loop == "add":
+            # additive re-injection norm (run6_ablation.py --loop add); absent when loop == 'none'
+            transformer_modules["inj_norm"] = make_norm(config)
+        self.transformer = nn.ModuleDict(transformer_modules)
+        self._debug_h_req_grad = None
         self.lm_head = nn.Linear(config.n_embd, config.vocab_size, bias=False)
         # weight tying: the input embedding and the output projection share one matrix
         self.transformer.wte.weight = self.lm_head.weight
@@ -421,12 +562,25 @@ class GPT(nn.Module):
 
         print(f"number of parameters: {self.get_num_params() / 1e6:.2f}M")
         if config.mlp == "moe":
-            print(f"active parameters per token: {self.get_num_active_params() / 1e6:.2f}M")
+            shared_str = f"+{config.moe_shared_experts}s" if config.moe_shared_experts > 0 else ""
+            print(
+                f"active parameters per token: {self.get_num_active_params() / 1e6:.2f}M "
+                f"(moe{config.n_expert}x{config.n_expert_active}{shared_str})"
+            )
+
+    def num_kv_layers(self, r=None):
+        """Number of KV-cache layer slots: n_layer when loop == 'none', else P + R*r + C."""
+        cfg = self.config
+        if cfg.loop == "none":
+            return cfg.n_layer
+        r = cfg.loop_r_infer if r is None else r
+        return cfg.loop_prelude + cfg.loop_recur * r + cfg.loop_coda
 
     def get_num_active_params(self, non_embedding=True):
-        """Parameters one token actually uses: get_num_params minus, in every MoE layer, the experts it
-        is not routed to ((n_expert - n_expert_active) / n_expert of the expert weights). Equals
-        get_num_params for dense models. This is the N for FLOP and tokens-per-param estimates."""
+        """Parameters one token actually uses: get_num_params minus, in every MoE layer, the routed
+        experts it is not routed to ((n_expert - n_expert_active) / n_expert of the routed expert
+        weights). Any shared experts are always active and remain counted. Equals get_num_params for
+        dense models. This is the N for FLOP and tokens-per-param estimates."""
         n_params = self.get_num_params(non_embedding)
         for m in self.modules():
             if isinstance(m, MoEMLP):
@@ -458,7 +612,8 @@ class GPT(nn.Module):
             torch.nn.init.normal_(module.weight, mean=0.0, std=0.02)  # each expert like an nn.Linear
 
     # def forward(self, idx, targets=None,kv_cache=None):
-    def forward(self, idx, targets=None, kv_cache=None, return_aux=False):
+    # def forward(self, idx, targets=None, kv_cache=None, return_aux=False):
+    def forward(self, idx, targets=None, kv_cache=None, return_aux=False, loop_r=None, loop_bptt=None):
         """Run the model on token ids idx of shape (B, T).
 
         With targets (B, T): returns logits for every position and the cross-entropy loss.
@@ -467,6 +622,8 @@ class GPT(nn.Module):
         return_aux (training): also return a dict of MoE router stats, averaged over layers:
         'aux_loss' (already weighted, add it to the loss before backward), 'lb_loss', 'z_loss',
         'drop_frac'. All zero for dense models. loss itself is always the plain cross-entropy.
+        loop_r / loop_bptt (when config.loop == 'add'): number of recurrent loops (None -> config.loop_r_infer)
+        and truncated BPTT depth (None -> every loop gets gradients).
         """
         device = idx.device
         b, t = idx.size()
@@ -483,11 +640,47 @@ class GPT(nn.Module):
             x = tok_emb  # RoPE adds no position here; every attention layer rotates q and k instead
             rope = (self.rope_cos[start:start+t], self.rope_sin[start:start+t])  # each (t, head_size)
         x = self.transformer.drop(x)
-        aux = []  # one (lb_loss, z_loss, drop_frac) per MoE block
+        aux = []  # one (lb_loss, z_loss, drop_frac, load) per MoE block call
+        aux_block_ids = []  # unique block index for each entry in aux (used to sum recurrent MoE loads)
+        v1 = None  # layer 0's value tensor when value_residual is on
         # for i,block in enumerate( self.transformer.h):
         #     x = block(x, rope,kv_cache,i)
-        for i, block in enumerate(self.transformer.h):
-            x = block(x, rope, kv_cache, i, aux)
+        # for i, block in enumerate(self.transformer.h):
+        #     x, v1 = block(x, rope, kv_cache, i, aux, v1=v1, return_v1=True)
+        if self.config.loop == "none":
+            for i, block in enumerate(self.transformer.h):
+                x, v1 = block(x, rope, kv_cache, i, aux, v1=v1, return_v1=True)
+        else:
+            P, R = self.config.loop_prelude, self.config.loop_recur
+            r = self.config.loop_r_infer if loop_r is None else loop_r
+            blocks = self.transformer.h
+            for p in range(P):
+                n_before = len(aux)
+                x, v1 = blocks[p](x, rope, kv_cache, p, aux, v1=v1, return_v1=True)
+                if len(aux) > n_before:
+                    aux_block_ids.append(p)
+            e = x
+            h = e
+            for i in range(r):
+                if self._debug_h_req_grad is not None:
+                    self._debug_h_req_grad.append(h.requires_grad)
+                ctx = torch.no_grad() if (loop_bptt is not None and i < r - loop_bptt) else nullcontext()
+                with ctx:
+                    h = self.transformer.inj_norm(h + e)  # inject before EVERY loop, including the first
+                    for j in range(R):
+                        u_idx = P + j
+                        v_slot = P + i * R + j
+                        n_before = len(aux)
+                        h, _ = blocks[u_idx](h, rope, kv_cache, v_slot, aux, v1=v1, return_v1=True)
+                        if len(aux) > n_before:
+                            aux_block_ids.append(u_idx)
+            for c_idx in range(P + R, self.config.n_layer):
+                v_slot = P + r * R + (c_idx - P - R)
+                n_before = len(aux)
+                h, v1 = blocks[c_idx](h, rope, kv_cache, v_slot, aux, v1=v1, return_v1=True)
+                if len(aux) > n_before:
+                    aux_block_ids.append(c_idx)
+            x = h
         if kv_cache is not None:
             kv_cache.pos += t
         x = self.transformer.ln_f(x)
@@ -502,11 +695,31 @@ class GPT(nn.Module):
             loss = None
         if return_aux:
             if aux:
-                lb_loss, z_loss, drop_frac = (torch.stack(s).mean() for s in zip(*aux))
+                # lb_loss, z_loss, drop_frac = (torch.stack(s).mean() for s in zip(*aux))
+                lb_loss, z_loss, drop_frac = (torch.stack(s).mean() for s in zip(*(a[:3] for a in aux)))
+                if self.config.loop == "none":
+                    expert_load = torch.stack([a[3] for a in aux])  # (n_moe_layers, n_expert), not averaged
+                else:
+                    # sum load across all calls of each unique MoE layer (matches run6_ablation.py accumulation)
+                    per_block = {}
+                    for u_idx, stats in zip(aux_block_ids, aux):
+                        per_block[u_idx] = stats[3] if u_idx not in per_block else per_block[u_idx] + stats[3]
+                    expert_load = torch.stack([per_block[u] for u in sorted(per_block)])
             else:
                 lb_loss = z_loss = drop_frac = torch.zeros((), device=device)
-            aux_loss = self.config.moe_aux_loss_coef * lb_loss + self.config.moe_z_loss_coef * z_loss
-            return logits, loss, {"aux_loss": aux_loss, "lb_loss": lb_loss, "z_loss": z_loss, "drop_frac": drop_frac}
+                expert_load = None
+            # aux_loss = self.config.moe_aux_loss_coef * lb_loss + self.config.moe_z_loss_coef * z_loss
+            # skip terms with 0.0 weight so 0 * inf can never produce NaN and 0 weights contribute zero grad
+            aux_loss = torch.zeros((), device=device)
+            if self.config.moe_aux_loss_coef != 0.0:
+                aux_loss = aux_loss + self.config.moe_aux_loss_coef * lb_loss
+            if self.config.moe_z_loss_coef != 0.0:
+                aux_loss = aux_loss + self.config.moe_z_loss_coef * z_loss
+            # return logits, loss, {"aux_loss": aux_loss, "lb_loss": lb_loss, "z_loss": z_loss, "drop_frac": drop_frac}
+            out_aux = {"aux_loss": aux_loss, "lb_loss": lb_loss, "z_loss": z_loss, "drop_frac": drop_frac}
+            if expert_load is not None:
+                out_aux["expert_load"] = expert_load
+            return logits, loss, out_aux
         return logits, loss
 
     def crop_block_size(self, block_size):
@@ -586,19 +799,28 @@ class GPT(nn.Module):
         model.load_state_dict(state_dict)
         return model
 
-    def configure_optimizers(self, weight_decay, learning_rate, betas, device_type):
+    # def configure_optimizers(self, weight_decay, learning_rate, betas, device_type):
+    def configure_optimizers(self, weight_decay, learning_rate, betas, device_type, router_weight_decay=False):
         """Create an AdamW optimizer that applies weight decay only to 2D+ tensors.
 
         Matmul weights and embeddings (2D) are decayed; biases and LayerNorm
-        parameters (1D) are not. The fused CUDA kernel is used when available.
+        parameters (1D) are not. MoE routers are excluded unless router_weight_decay
+        is True. The fused CUDA kernel is used when available.
         """
         # all parameters that require gradients
         param_dict = {pn: p for pn, p in self.named_parameters() if p.requires_grad}
         # decay_params = [p for n, p in param_dict.items() if p.dim() >= 2]
         # nodecay_params = [p for n, p in param_dict.items() if p.dim() < 2]
-        # MoE router weights are 2D but not decayed: shrinking them flattens the routing toward uniform
-        decay_params = [p for n, p in param_dict.items() if p.dim() >= 2 and "router" not in n]
-        nodecay_params = [p for n, p in param_dict.items() if p.dim() < 2 or "router" in n]
+        # MoE router weights are 2D; not decayed by default unless router_weight_decay is True (stack_exp.py prototype)
+        # decay_params = [p for n, p in param_dict.items() if p.dim() >= 2 and "router" not in n]
+        # nodecay_params = [p for n, p in param_dict.items() if p.dim() < 2 or "router" in n]
+        decay_params = [p for n, p in param_dict.items() if p.dim() >= 2 and (router_weight_decay or "router" not in n)]
+        nodecay_params = [p for n, p in param_dict.items() if p.dim() < 2 or (not router_weight_decay and "router" in n)]
+        grouped_ids = [id(p) for grp in (decay_params, nodecay_params) for p in grp]
+        assert len(grouped_ids) == len(set(grouped_ids)) == len(param_dict), (
+            f"parameter partition mismatch: {len(grouped_ids)} grouped ({len(set(grouped_ids))} unique) "
+            f"vs {len(param_dict)} trainable parameters"
+        )
         optim_groups = [
             {"params": decay_params, "weight_decay": weight_decay},
             {"params": nodecay_params, "weight_decay": 0.0},
@@ -615,17 +837,53 @@ class GPT(nn.Module):
         print(f"using fused AdamW: {use_fused}")
         return optimizer
 
-    def estimate_mfu(self, fwdbwd_per_iter, dt):
+    # def estimate_mfu(self, fwdbwd_per_iter, dt):
+    def estimate_mfu(self, fwdbwd_per_iter, dt, loop_r=None, loop_bptt=None):
         """Estimate model FLOPs utilisation (MFU) as a fraction of A100 bfloat16 peak FLOPS.
 
         fwdbwd_per_iter is the number of sequences processed per optimizer step and dt the
-        step time in seconds. FLOP count follows the PaLM paper, Appendix B.
+        step time in seconds. FLOP count follows the PaLM paper, Appendix B:
+        - Plain (loop == 'none'): 6 * N_active + 12 * L * H * Q * T per token.
+        - Looped (loop == 'add', r loops, truncated BPTT depth bptt):
+          grad passes (P + R * min(r, bptt) + C) count 6 FLOPs/param + 12 * H * Q * T attention;
+          no-grad passes (R * max(0, r - bptt)) count 2 FLOPs/param (forward only) + 4 * H * Q * T attention;
+          embeddings / lm_head / final norms count 6 FLOPs/param as today.
         """
         # N = self.get_num_params()
         N = self.get_num_active_params()  # MoE: only the experts a token is routed to cost FLOPs
         cfg = self.config
         L, H, Q, T = cfg.n_layer, cfg.n_head, cfg.n_embd // cfg.n_head, cfg.block_size
-        flops_per_token = 6 * N + 12 * L * H * Q * T
+        # flops_per_token = 6 * N + 12 * L * H * Q * T
+        if cfg.loop == "none":
+            flops_per_token = 6 * N + 12 * L * H * Q * T
+        else:
+            def _block_active(block):
+                nb = sum(p.numel() for p in block.parameters())
+                if getattr(block, "is_moe", False):
+                    m = block.mlp
+                    exp_p = m.c_fc.weight.numel() + m.c_proj.weight.numel()
+                    nb -= exp_p * (m.n_expert - m.top_k) // m.n_expert
+                return nb
+
+            r = cfg.loop_r_infer if loop_r is None else loop_r
+            grad_loops = r if loop_bptt is None else min(r, loop_bptt)
+            nograd_loops = max(0, r - grad_loops)
+            P, R, C_ = cfg.loop_prelude, cfg.loop_recur, cfg.loop_coda
+            block_counts = [_block_active(b) for b in self.transformer.h]
+            n_non_block = N - sum(block_counts)
+            n_pre = sum(block_counts[:P])
+            n_rec = sum(block_counts[P:P + R])
+            n_cod = sum(block_counts[P + R:])
+            grad_layer_params = n_pre + grad_loops * n_rec + n_cod
+            nograd_layer_params = nograd_loops * n_rec
+            grad_passes = P + grad_loops * R + C_
+            nograd_passes = nograd_loops * R
+            flops_per_token = (
+                6 * (n_non_block + grad_layer_params)
+                + 2 * nograd_layer_params
+                + 12 * grad_passes * H * Q * T
+                + 4 * nograd_passes * H * Q * T
+            )
         flops_per_fwdbwd = flops_per_token * T
         flops_per_iter = flops_per_fwdbwd * fwdbwd_per_iter
         flops_achieved = flops_per_iter * (1.0 / dt)  # per second
@@ -654,7 +912,8 @@ class GPT(nn.Module):
                 #prefill:first step, or the cache is full . cached keys carry their
                 #absolute positions, so the oldest token cannot just be dropped;rebuild from the last
                 #block_size tokens instead exactly in uncached case.
-                kv_cache=KVCache(self.config.n_layer)
+                # kv_cache=KVCache(self.config.n_layer)
+                kv_cache = KVCache(self.num_kv_layers())
                 logits,_=self(idx[:,-block_size:],kv_cache=kv_cache)
             else:
                 #decode: only the newset toke , its k/v are appended to the cache

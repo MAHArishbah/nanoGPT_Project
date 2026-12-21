@@ -27,10 +27,13 @@ from inference.scheduler import ScheduledSeq, Scheduler
 from inference.sequence import RequestOutput, Sequence, SeqStatus, StepOutput
 
 
-def kv_bytes_per_block(model, block_size: int) -> int:
-    """K and V of block_size tokens across all layers: 2 * n_layer * block_size * n_embd * bytes per value."""
+# def kv_bytes_per_block(model, block_size: int) -> int:
+def kv_bytes_per_block(model, block_size: int, loop_r: int = 0) -> int:
+    """K and V of block_size tokens across all KV layers: 2 * num_kv_layers * block_size * n_embd * bytes per value."""
     cfg = model.config
-    return 2 * cfg.n_layer * block_size * cfg.n_embd * next(model.parameters()).element_size()
+    # return 2 * cfg.n_layer * block_size * cfg.n_embd * next(model.parameters()).element_size()
+    r = loop_r if loop_r > 0 else None
+    return 2 * model.num_kv_layers(r) * block_size * cfg.n_embd * next(model.parameters()).element_size()
 
 
 class LLMEngine:
@@ -48,8 +51,10 @@ class LLMEngine:
         blocks_per_seq = -(-(self.max_model_len + k) // config.block_size)
         num_blocks = config.num_blocks
         if not num_blocks and config.kv_cache_gb > 0:
+            # num_blocks = int(config.kv_cache_gb * 1e9) // sum(
+            #     kv_bytes_per_block(m, config.block_size) for m in (model, draft_model) if m is not None)
             num_blocks = int(config.kv_cache_gb * 1e9) // sum(
-                kv_bytes_per_block(m, config.block_size) for m in (model, draft_model) if m is not None)
+                kv_bytes_per_block(m, config.block_size, config.loop_r) for m in (model, draft_model) if m is not None)
         num_blocks = num_blocks or config.max_num_seqs * blocks_per_seq
         if num_blocks < blocks_per_seq:
             raise ValueError(f"num_blocks={num_blocks} cannot hold even one full-length sequence ({blocks_per_seq})")
@@ -59,8 +64,13 @@ class LLMEngine:
             raise ValueError("without chunked prefill the token budget must fit a whole prompt (max_model_len)")
 
         self.block_manager = BlockManager(num_blocks, config.block_size, config.enable_prefix_caching)
-        self.runner = ModelRunner(model, num_blocks, config.block_size)
-        self.draft = ModelRunner(draft_model, num_blocks, config.block_size) if draft_model is not None else None
+        # self.runner = ModelRunner(model, num_blocks, config.block_size)
+        # self.draft = ModelRunner(draft_model, num_blocks, config.block_size) if draft_model is not None else None
+        self.runner = ModelRunner(model, num_blocks, config.block_size, loop_r=config.loop_r)
+        self.draft = (
+            ModelRunner(draft_model, num_blocks, config.block_size, loop_r=config.loop_r)
+            if draft_model is not None else None
+        )
         self.scheduler = Scheduler(config, self.block_manager, self.max_model_len)
         self.seqs: dict[int, Sequence] = {}
         self._next_id = 0
@@ -92,6 +102,24 @@ class LLMEngine:
         return RequestOutput(rid, s.token_ids[:s.prompt_len], s.output_ids, s.finish_reason, list(s.prompt_logprobs),
                              s.arrival_time, s.first_token_time, s.finish_time, s.num_cached_tokens, s.num_preemptions)
 
+    def abort_request(self, rid: int) -> bool:
+        """Stop a request now (client gone, stop string matched...): it leaves the batch and its blocks are
+        freed. Full blocks it published stay in the prefix cache. Returns False if it had already finished."""
+        seq = self.seqs.get(rid)
+        if seq is None or seq.is_finished:
+            return False
+        self.scheduler.abort(seq)
+        seq.status = SeqStatus.FINISHED
+        seq.finish_reason = "abort"
+        seq.finish_time = time.perf_counter()
+        return True
+
+    def release(self, rid: int) -> RequestOutput:
+        """The final output of a finished request, forgetting it (a long-running server must, or seqs grows)."""
+        out = self.get_output(rid)
+        del self.seqs[rid]
+        return out
+
     def generate(self, prompts: list[list[int]], params: SamplingParams | list[SamplingParams] | None = None
                  ) -> list[RequestOutput]:
         """Run a batch of prompts to completion (all arrive at once) and return their outputs in order."""
@@ -99,10 +127,7 @@ class LLMEngine:
         rids = [self.add_request(p, sp) for p, sp in zip(prompts, params_list)]
         while self.has_unfinished():
             self.step()
-        outs = [self.get_output(r) for r in rids]
-        for r in rids:
-            del self.seqs[r]
-        return outs
+        return [self.release(r) for r in rids]
 
     # ------------------------------------------------------------------ one step
     def step(self) -> list[StepOutput]:

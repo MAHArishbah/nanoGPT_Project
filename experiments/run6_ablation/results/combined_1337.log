@@ -1,0 +1,2 @@
+14:19:34 L5cat 1337 {"ok": true, "n_params": 4076836, "eff_depth": 9.5, "final_val_loss": 1.67019, "final": {"raw": 1.67019, "ema": 1.67561, "lawa": 1.67498}, "wall_s": 1234.63, "tokens_per_sec": 497.6, "moe_max_over_mean_load": 1.114}
+14:41:18 L5add 1337 {"ok": true, "n_params": 4003108, "eff_depth": 9.5, "final_val_loss": 1.66221, "final": {"raw": 1.66221, "ema": 1.66654, "lawa": 1.66695}, "wall_s": 1145.4, "tokens_per_sec": 536.4, "moe_max_over_mean_load": 1.132}

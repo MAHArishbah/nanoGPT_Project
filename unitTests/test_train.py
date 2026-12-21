@@ -45,6 +45,28 @@ def tiny_train_config(tmp_path, **overrides):
         norm="rmsnorm",
         mlp="swiglu",
         pos_emb="rope",
+        qk_norm=False,
+        value_residual=False,
+        n_expert=8,
+        moe_shared_experts=0,
+        moe_balance="aux_loss",
+        moe_router="softmax",
+        moe_aux_loss_coef=0.01,
+        moe_z_loss_coef=0.001,
+        loop="none",
+        loop_prelude=0,
+        loop_recur=0,
+        loop_coda=0,
+        loop_r_infer=2,
+        loop_r_train="1,2,3,4",
+        loop_bptt=2,
+        lawa_interval=0,
+        lawa_k=5,
+        router_weight_decay=False,
+        optimizer="adamw",
+        lr_schedule="cosine",
+        wsd_decay_start=0,
+        stop_at_step=0,
         learning_rate=1e-3,
         min_lr=1e-4,
         max_epochs=2,
@@ -118,7 +140,7 @@ def test_autocast_context():
 
 def test_lr_schedule():
     """Linear warmup up to learning_rate, cosine decay down to min_lr, then held at min_lr."""
-    cfg = TrainConfig(learning_rate=1.0, min_lr=0.1)
+    cfg = TrainConfig(learning_rate=1.0, min_lr=0.1, lr_schedule="cosine")
     lr = lambda it: train.get_lr(it, cfg, warmup_iters=10, lr_decay_iters=100)
     # linear warmup
     assert lr(0) == pytest.approx(1 / 11)

@@ -197,6 +197,21 @@ For reference, OpenAI's GPT-2 124M scores ~0.2955 on HellaSwag with this scoring
    Evaluating on one of the 8 shards Run 4 never trained on would tell these apart.
 7. **The token budget was set by compute, not data.** `prepare_fineweb_shards.py` wrote ~15B tokens, but the Colab budget covered ~31 A100-hours, so the run used the first 12 of 20 shards (9.03B tokens, ~45 tokens per active parameter).
 
+### Where the runs sit on a scaling law
+
+![Scaling law: the Chinchilla law calibrated on Run 3, with Run 5 projections (left); val loss of every run during training (right)](results/scaling_law.png)
+
+The left panel uses the Chinchilla law, L(N, D) = E + A·N^−0.34 + B·D^−0.28 (Hoffmann et al., 2022). Its constants were fitted on other data with another tokenizer, so only E is changed, shifted so that Run 3 sits on its curve. Without the shift, the law predicts 3.116 for Run 3, against 3.046 measured.
+
+- **The MoE performs like a ~289M dense model.** A dense model with Run 4's 201M active parameters should reach ~2.88 on 9.03B tokens. Run 4 reached 2.830, which needs ~1.4× more dense parameters.
+- **Run 5's baseline:** along Run 4's curve, 15B tokens give ~2.74, and 30B give ~2.64. These are what Run 4's recipe alone would reach with more data. Run 5 adds 16 experts plus a shared expert, Muon, WSD, QK-Norm and the value residual, so it should land at or below them.
+- **Each doubling of data buys less:** going from 15B to 30B tokens would cost about as much compute again for ~0.10 nats.
+- The Besiroglu et al. (2024) refit of the same law gives the same projections within 0.02.
+
+These are estimates. They come from one seed per run, and the law's shape is borrowed, with one calibration point. Runs 1–4 used a cosine schedule. Run 5 uses WSD, which sits above a cosine curve until its final linear decay, so Run 5's mid-run losses aren't comparable to the projections.
+
+Redraw with `python plot_scaling_law.py` (fetches the curves from W&B) or `python plot_scaling_law.py --offline` (uses `results/scaling_curves.json`).
+
 ### Limitations
 
 - One seed, and no dense control at 1024 wide, so the MoE's own contribution is not isolated.
@@ -222,19 +237,21 @@ For reference, OpenAI's GPT-2 124M scores ~0.2955 on HellaSwag with this scoring
 
 ```
 nanogpt_project/
-├── model.py              GPT model: GPTConfig, attention (with KV cache), dense MLPs, MoE (MoEMLP), blocks, generate()
+├── model.py              GPT model: GPTConfig, attention (QK-Norm, Value Residual, KV cache), dense MLPs, MoE (routed + shared experts), blocks, generate()
+├── muon.py               Muon optimizer (Newton-Schulz 5, 2-D and batched 3-D ExpertLinear weights) + Muon/AdamW wrapper
 ├── dataset.py            token files, shard globs or a text file (GPT-2 BPE), train/val split, resumable DataLoaders
 ├── train.py              training loop: bf16 autocast, grad accumulation, DDP, W&B, checkpoints, resume
 ├── sample.py             generate text from a checkpoint or from OpenAI GPT-2 weights
 ├── hellaswag.py          HellaSwag accuracy of a checkpoint (acc and acc_norm)
 ├── prepare_fineweb.py    download and tokenize FineWeb-Edu into data/fineweb/ (Runs 1–3)
 ├── prepare_fineweb_shards.py  Run 4 data: ~15B tokens as train_XXXX.bin shards, same val.bin
+├── plot_scaling_law.py   results/scaling_law.png: Chinchilla law calibrated on Run 3 + every run's val curve (from W&B)
 ├── config/
 │   ├── train_config.py   every setting for train.py (TrainConfig)
 │   └── sample_config.py  every setting for sample.py (SampleConfig)
 ├── Test_files/           prompts.py (probe prompts), smokeTest.py, test_kv.py, moe_bench.py
 ├── unitTests/            pytest suite for model, sample and train
-├── results/              HellaSwag JSONs and probe generations
+├── results/              HellaSwag JSONs, probe generations, plots (val_loss.png, scaling_law.png + scaling_curves.json)
 └── requirements.txt
 ```
 
@@ -247,7 +264,7 @@ wandb login            # or set wandb_log = False in config/train_config.py
 
 ### Train
 
-All settings live in `config/train_config.py`; there are no command-line flags.
+All settings live in `config/train_config.py` and can also be overridden on the command line with `--key=value`.
 
 ```
 python train.py                                         # one GPU, or CPU
@@ -289,11 +306,69 @@ Runs 1–3 checkpointed at every evaluation. Run 4 checkpointed every 300 steps,
 
 Every save goes to a temporary file first and is then renamed, so a crash mid-save leaves the previous checkpoint intact.
 
+### Architecture & training switches (opt-in)
+
+Five switches are available on top of Run 4's defaults. Every switch defaults to off / unchanged so existing configs and checkpoints behave identically.
+
+| setting | default | what it enables |
+|---|---|---|
+| `qk_norm` | `False` | Per-head RMSNorm (learnable gain of size `head_size`) on `q` and `k` before RoPE and KV caching. |
+| `value_residual` | `False` | [Value Residual](https://arxiv.org/abs/2410.17897): layer 0 exposes `v1`; layers > 0 mix `v = v_lambda * v + (1 - v_lambda) * v1` (learnable `v_lambda`, init `0.5`, no weight decay) before attention / KV cache. |
+| `moe_shared_experts`, `moe_shared_hidden` | `0`, `0` | Adds dense SwiGLU shared expert(s) to every `MoEMLP` whose output is added to the routed output (including for capacity-dropped tokens). With hidden sizes at `0` (auto), shared hidden = dense SwiGLU / 2 and routed `moe_hidden` = dense SwiGLU / (2 × `n_expert_active`), both rounded to a multiple of 64 (at 1024d top-2: shared 1,408, routed 704 → 361.58M total, 205.87M active at 8 experts; 569.30M total, 205.97M active at 16 experts). |
+| `moe_balance`, `moe_bias_update_rate` | `"aux_loss"`, `0.001` | `moe_balance="aux_free"` enables DeepSeek-V3 auxiliary-loss-free load balancing: a persistent float32 `expert_bias` buffer steers top-k selection only (mixing weights still come from unbiased softmax probs) and is nudged by `±moe_bias_update_rate` once per optimizer step (all-reduced across DDP ranks). Frozen during SFT/DPO. |
+| `optimizer`, `muon_lr`, `muon_momentum`, `muon_weight_decay`, `muon_ns_steps` | `"adamw"`, `0.02`, `0.95`, `0.01`, `5` | `optimizer="muon"` uses [Muon](https://kellerjordan.github.io/posts/muon/) (Nesterov momentum + 5-step quintic Newton–Schulz orthogonalisation, splitting fused QKV `c_attn` and fused SwiGLU/MoE gate+up `c_fc` matrices so each projection is orthogonalised separately, with decoupled weight decay `0.01` for long-run stability) on all ≥2-D weights inside transformer blocks and AdamW on embeddings, norms, biases, QK-norm gains, `v_lambda`, and MoE routers. Both optimizer states are saved in `ckpt.pt`. |
+| `lr_schedule`, `wsd_decay_frac`, `wsd_decay_start`, `max_iters`, `save_stable_ckpt`, `stop_at_step` | `"cosine"`, `0.2`, `0`, `0`, `True`, `0` | `lr_schedule="wsd"` runs linear warmup → constant `learning_rate` → linear decay to `min_lr` over the last `wsd_decay_frac` of steps (or starting at `wsd_decay_start`). `save_stable_ckpt=True` automatically snapshots `ckpt_stable_<step>.pt` right at the decay start (never overwritten). `stop_at_step > 0` pauses cleanly without touching `total_iters` or the LR schedule; `max_iters > 0` stops training and sets the schedule horizon. The current phase (`warmup` / `stable` / `decay`) is logged in stdout and W&B. |
+| `wandb_fresh_run` | `False` | On resume, starts a new W&B run instead of continuing the checkpoint's stored run ID (useful for cooldown branches). |
+
+**Run 5 (15B-token pretraining plan):** `config/train_config.py` is configured for Run 5 over all 20 shards (`train_0000..0019`, ~15B tokens, ~28,600 optimizer steps at 524,288 tokens/step):
+
+```
+12L / 1024d, moe16x2+1s (569.30M total, 205.97M active), qk_norm=True, value_residual=True,
+moe_balance="aux_free", moe_aux_loss_coef=1e-4, moe_bias_update_rate=0.001,
+optimizer="muon", lr_schedule="wsd", min_lr=0.0, wsd_decay_start=22880 (80% of ~28.6k)
+```
+
+After session 1 prints the exact step count for your shards, update `wsd_decay_start` to `int(0.8 * total_steps)` (`wsd_decay_start` is allowed to change on resume).
+
+**Pre-decay stable checkpoint (`ckpt_stable_<step>.pt`):** With `lr_schedule="wsd"` and `save_stable_ckpt=True`, when training reaches the decay start step, `train.py` saves an extra permanent copy `out_dir/ckpt_stable_<step>.pt` (never overwritten on later resumes). This preserves the un-decayed, full-LR trunk checkpoint as the starting point for future continued pretraining.
+
+**Early cooldown / branching a cooldown from a checkpoint:** To branch a short cooldown off a stable-phase checkpoint (e.g. a January deliverable while the main run continues later), copy `ckpt.pt` into a separate `<branch dir>` and resume there with an earlier `wsd_decay_start`, a smaller `max_iters`, a fresh W&B run, and `save_stable_ckpt=False`:
+
+```bash
+python -u train.py \
+  --init_from=resume \
+  --out_dir=<branch dir> \
+  --wsd_decay_start=<step> \
+  --max_iters=<step + N> \
+  --wandb_fresh_run=True \
+  --save_stable_ckpt=False
+```
+
+The branch linearly decays both AdamW and Muon LRs to `min_lr` over those `N` steps, logs to its own W&B run, saves its final checkpoint, and leaves the main run's directory and W&B run untouched.
+
+#### Splitting a run across sessions or months
+
+To pause a long WSD run cleanly when compute units run out and resume it later on the remaining tokens of the same epoch:
+
+- **Pin `wsd_decay_start` and keep `max_iters = 0`.** Never use `max_iters` as a pause—`max_iters` changes `total_iters`, which shifts `warmup_iters` and the automatic WSD decay start.
+- **Use `stop_at_step` for each session's stop point.** `stop_at_step` evaluates, saves `ckpt.pt`, and exits without touching `total_iters` or the LR schedule:
+  ```bash
+  python -u train.py --init_from=resume --stop_at_step=13700
+  ```
+- **Resume the next session with `stop_at_step = 0`** (or a later step) and `init_from = "resume"`.
+- **Keep everything else identical between sessions:** do not change the code, data shards, `seed`, or batch sizes (`batch_size`, `total_batch_size`, `block_size`).
+- **Back up `ckpt.pt` before a long gap**, e.g. copy `ckpt.pt` to `ckpt_step13700_backup.pt` in Drive so a bad restart cannot overwrite your progress.
+- **Expect higher val loss while paused in the stable phase:** a checkpoint paused before WSD cooldown has not decayed its LR yet, so its val loss will look worse than the final cooled-down model's will.
+
+#### Continuing beyond 15B *(not implemented yet)*
+
+To extend pretraining past the 15B Run 5 epoch on new shards, start from the preserved pre-decay trunk `ckpt_stable_<step>.pt` (not the post-cooldown `ckpt.pt`) using a future `init_from="continue"` mode on the new shards at the same constant peak LR (no re-warmup), then run a fresh cooldown at the new end of training.
+
 ### Resume after a crash
 
 Set `init_from = "resume"` and run `train.py` again. Training continues from the step of the last checkpoint, with the same LR schedule, optimizer state, data order and W&B run. The already-trained batches of the current epoch are skipped, which takes a few minutes of silence after the "skipping" line.
 
-The config is first compared with the one saved in the checkpoint. Any difference in architecture, data, batch sizes, optimizer or LR schedule stops the resume with a list of every mismatch. These settings may change: `out_dir`, `data_dir`, `log_interval`, `eval_interval`, `eval_iters`, `eval_only`, `wandb_*`, `max_epochs`, `num_workers`, `backend`, `device`, `dtype`, `compile`, `ckpt_interval`, `train_files`. The number of GPUs may change too: a single-GPU checkpoint resumes under `torchrun`. Changing `max_epochs` also stretches the cosine schedule.
+The config is first compared with the one saved in the checkpoint. Any difference in architecture, data, batch sizes, optimizer or LR schedule stops the resume with a list of every mismatch (resuming a checkpoint with a different `optimizer` or `moe_balance` is refused). These settings may change: `out_dir`, `data_dir`, `log_interval`, `eval_interval`, `eval_iters`, `eval_only`, `wandb_*`, `wandb_fresh_run`, `max_epochs`, `max_iters`, `wsd_decay_start`, `save_stable_ckpt`, `stop_at_step`, `num_workers`, `backend`, `device`, `dtype`, `compile`, `ckpt_interval`, `train_files`. The number of GPUs may change too: a single-GPU checkpoint resumes under `torchrun`. Changing `max_epochs` also stretches the cosine schedule.
 
 ### Sample and evaluate
 

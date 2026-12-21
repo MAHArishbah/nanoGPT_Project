@@ -233,3 +233,193 @@ def test_seeded_sampling_is_reproducible():
     a = LLMEngine(model).generate(ps, params)
     b = LLMEngine(model, EngineConfig(block_size=1, max_num_batched_tokens=7)).generate(ps, params)
     assert [o.output_ids for o in a] == [o.output_ids for o in b]
+
+
+def test_abort_frees_blocks_and_leaves_other_requests_unchanged():
+    model = make_model("moe")
+    ps = prompts(4)
+    engine = LLMEngine(model, EngineConfig(block_size=4))
+    rids = [engine.add_request(p, GREEDY) for p in ps]
+    for _ in range(3):
+        engine.step()
+    assert engine.abort_request(rids[1]) and not engine.abort_request(rids[1])  # second abort: already finished
+    assert engine.release(rids[1]).finish_reason == "abort"
+    while engine.has_unfinished():
+        engine.step()
+    for i in (0, 2, 3):
+        assert engine.release(rids[i]).output_ids == reference(model, ps[i], GREEDY.max_tokens)
+    assert engine.block_manager.num_free_blocks == engine.block_manager.num_blocks and not engine.seqs
+    waiting = engine.add_request(ps[0], GREEDY)  # aborting a request that never ran
+    assert engine.abort_request(waiting) and not engine.has_unfinished()
+
+
+# ---------------------------------------------------------------- QK-Norm, Value Residual & MoE shared expert parity
+
+
+def _init_non_trivial_attn_extras(model):
+    """Give QK-Norm gains and Value Residual v_lambda non-default values so parity tests catch any wiring bug."""
+    with torch.no_grad():
+        for i, block in enumerate(model.transformer.h):
+            if model.config.qk_norm:
+                block.attn.q_norm.weight.normal_(mean=1.0, std=0.3)
+                block.attn.k_norm.weight.normal_(mean=1.0, std=0.3)
+            if model.config.value_residual and i > 0:
+                block.attn.v_lambda.fill_(0.25 if i % 2 else 0.75)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        dict(qk_norm=True, value_residual=False),
+        dict(qk_norm=False, value_residual=True),
+        dict(qk_norm=True, value_residual=True),
+    ],
+    ids=["qk_norm", "value_residual", "qk_norm+value_residual"],
+)
+def test_engine_parity_qk_norm_and_value_residual(extra):
+    """ModelRunner logits and LLMEngine greedy outputs match GPT.forward / GPT.generate with QK-Norm and/or VRes."""
+    model = make_model("llama", **extra)
+    _init_non_trivial_attn_extras(model)
+    ps = prompts(6)
+
+    # direct logits parity: ModelRunner.forward vs GPT.forward
+    from inference.model_runner import BatchItem, ModelRunner
+    runner = ModelRunner(model, num_blocks=16, block_size=4)
+    p = ps[2]
+    n_blocks = (len(p) + 3) // 4
+    runner_logits = runner.forward([BatchItem(p, 0, list(range(n_blocks)))], list(range(len(p))))
+    with torch.no_grad():
+        idx = torch.tensor([p])
+        ref_logits, _ = model(idx, targets=idx)
+    torch.testing.assert_close(runner_logits, ref_logits[0].float(), atol=1e-4, rtol=1e-4)
+
+    # greedy generation parity (including chunked prefill and prefix caching)
+    engine = LLMEngine(model, EngineConfig(block_size=4, max_num_batched_tokens=7, enable_prefix_caching=True))
+    outs = engine.generate(ps, GREEDY)
+    for pr, o in zip(ps, outs):
+        assert o.output_ids == reference(model, pr, GREEDY.max_tokens)
+
+
+@pytest.mark.parametrize("with_attn_extras", [False, True], ids=["moe+shared", "moe+shared+qk+vres"])
+def test_engine_parity_moe_shared_expert(with_attn_extras):
+    """MoE with a shared expert (with and without QK-Norm + Value Residual) matches GPT.forward and GPT.generate."""
+    extra = dict(moe_shared_experts=1)
+    if with_attn_extras:
+        extra.update(qk_norm=True, value_residual=True)
+    model = make_model("moe", **extra)
+    _init_non_trivial_attn_extras(model)
+    ps = prompts(6)
+
+    # direct logits parity
+    from inference.model_runner import BatchItem, ModelRunner
+    runner = ModelRunner(model, num_blocks=16, block_size=4)
+    p = ps[3]
+    n_blocks = (len(p) + 3) // 4
+    runner_logits = runner.forward([BatchItem(p, 0, list(range(n_blocks)))], list(range(len(p))))
+    with torch.no_grad():
+        idx = torch.tensor([p])
+        ref_logits, _ = model(idx, targets=idx)
+    torch.testing.assert_close(runner_logits, ref_logits[0].float(), atol=1e-4, rtol=1e-4)
+
+    # greedy generation parity
+    engine = LLMEngine(model, EngineConfig(block_size=4, enable_prefix_caching=True))
+    for pr, o in zip(ps, engine.generate(ps, GREEDY)):
+        assert o.output_ids == reference(model, pr, GREEDY.max_tokens)
+
+
+@pytest.mark.parametrize("moe_router", ["softmax", "sigmoid"])
+def test_engine_parity_moe_aux_free_with_nonzero_expert_bias(moe_router):
+    """With moe_balance='aux_free' (softmax or sigmoid router) and non-zero expert_bias,
+    ModelRunner and LLMEngine match GPT.forward / generate."""
+    model = make_model(
+        "moe", moe_shared_experts=1, moe_balance="aux_free", moe_router=moe_router,
+        qk_norm=True, value_residual=True,
+    )
+    _init_non_trivial_attn_extras(model)
+    with torch.no_grad():
+        model.transformer.h[0].mlp.expert_bias.copy_(torch.tensor([0.5, -0.4, 0.2, -0.3]))
+        model.transformer.h[1].mlp.expert_bias.copy_(torch.tensor([-0.6, 0.7, -0.1, 0.0]))
+    before = [b.mlp.expert_bias.clone() for b in model.transformer.h]
+    ps = prompts(6)
+
+    from inference.model_runner import BatchItem, ModelRunner
+    runner = ModelRunner(model, num_blocks=16, block_size=4)
+    p = ps[2]
+    n_blocks = (len(p) + 3) // 4
+    runner_logits = runner.forward([BatchItem(p, 0, list(range(n_blocks)))], list(range(len(p))))
+    with torch.no_grad():
+        idx = torch.tensor([p])
+        ref_logits, _ = model(idx, targets=idx)
+    torch.testing.assert_close(runner_logits, ref_logits[0].float(), atol=1e-4, rtol=1e-4)
+
+    engine = LLMEngine(model, EngineConfig(block_size=4, enable_prefix_caching=True))
+    for pr, o in zip(ps, engine.generate(ps, GREEDY)):
+        assert o.output_ids == reference(model, pr, GREEDY.max_tokens)
+    # inference never modifies expert_bias
+    for b, ref in zip(model.transformer.h, before):
+        assert torch.equal(b.mlp.expert_bias, ref)
+
+
+def test_engine_parity_looped_moe_prefill_decode_prefix_cache_and_kv_sizing():
+    """For loop='add' MoE at r=2 (and custom loop_r=3): ModelRunner logits match GPT.forward, LLMEngine
+    greedy generation matches GPT.generate across chunked prefill + decode + prefix cache hits, and
+    kv_bytes_per_block / k_cache shape use model.num_kv_layers(r)."""
+    from inference.engine import kv_bytes_per_block
+    from inference.model_runner import BatchItem, ModelRunner
+
+    torch.manual_seed(0)
+    model = GPT(GPTConfig(
+        block_size=CTX, vocab_size=VOCAB, n_layer=4, n_head=2, n_embd=32,
+        **ARCHS["moe"], moe_shared_experts=1, moe_balance="aux_free", moe_router="sigmoid",
+        qk_norm=True, value_residual=True,
+        loop="add", loop_prelude=1, loop_recur=2, loop_coda=1, loop_r_infer=2,
+    )).eval()
+    with torch.no_grad():
+        for name, p in model.named_parameters():
+            if name.endswith(("wte.weight", "wpe.weight")):
+                p.normal_(std=0.5)
+            elif p.ndim >= 2:
+                p.normal_(std=1.5 / (p.shape[-1] ** 0.5))
+    _init_non_trivial_attn_extras(model)
+    with torch.no_grad():
+        model.transformer.inj_norm.weight.normal_(mean=1.0, std=0.25)
+        for i, b in enumerate(model.transformer.h):
+            b.mlp.expert_bias.copy_(torch.tensor([0.4, -0.3, 0.2, -0.1]) * (i + 1))
+
+    # kv_bytes_per_block and k_cache first dim follow num_kv_layers(r)
+    assert model.num_kv_layers() == 6
+    assert model.num_kv_layers(3) == 8
+    elem = next(model.parameters()).element_size()
+    assert kv_bytes_per_block(model, 4) == 2 * 6 * 4 * model.config.n_embd * elem
+    assert kv_bytes_per_block(model, 4, loop_r=3) == 2 * 8 * 4 * model.config.n_embd * elem
+
+    runner = ModelRunner(model, num_blocks=16, block_size=4)
+    assert runner.k_cache.shape[0] == 6 and runner.v_cache.shape[0] == 6
+    runner_r3 = ModelRunner(model, num_blocks=16, block_size=4, loop_r=3)
+    assert runner_r3.k_cache.shape[0] == 8
+
+    # direct prefill logits parity at r=2 and r=3
+    ps = prompts(6)
+    p = ps[2]
+    n_blocks = (len(p) + 3) // 4
+    logits_r2 = runner.forward([BatchItem(p, 0, list(range(n_blocks)))], list(range(len(p))))
+    logits_r3 = runner_r3.forward([BatchItem(p, 0, list(range(n_blocks)))], list(range(len(p))))
+    with torch.no_grad():
+        idx = torch.tensor([p])
+        ref_r2, _ = model(idx, targets=idx)
+        ref_r3, _ = model(idx, targets=idx, loop_r=3)
+    torch.testing.assert_close(logits_r2, ref_r2[0].float(), atol=1e-4, rtol=1e-4)
+    torch.testing.assert_close(logits_r3, ref_r3[0].float(), atol=1e-4, rtol=1e-4)
+
+    # chunked prefill + decode + prefix-cache hits (first request populates prefix cache, rest hit it)
+    shared_prefix = ps[2][:8]
+    prefixed = [shared_prefix + [10 + i, 20 + i, 30 + i] for i in range(4)] + ps[:2]
+    engine = LLMEngine(model, EngineConfig(block_size=4, max_num_batched_tokens=7, enable_prefix_caching=True))
+    assert engine.runner.k_cache.shape[0] == 6
+    first_out = engine.generate([prefixed[0]], GREEDY)[0]
+    rest_outs = engine.generate(prefixed[1:], GREEDY)
+    outs = [first_out] + rest_outs
+    for pr, o in zip(prefixed, outs):
+        assert o.output_ids == reference(model, pr, GREEDY.max_tokens)
+    # verify prefix caching actually hit on the shared-prefix requests
+    assert all(o.num_cached_tokens == 8 for o in rest_outs[:3])

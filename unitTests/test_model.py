@@ -594,10 +594,11 @@ def test_moe_mlp_output_shape_and_stats():
     for m in mlp.modules():
         if isinstance(m, ExpertLinear):
             torch.nn.init.normal_(m.weight, std=0.02)
-    y, (lb, z, drop) = mlp(torch.randn(3, 5, 32))
+    y, (lb, z, drop, load) = mlp(torch.randn(3, 5, 32))
     assert y.shape == (3, 5, 32)
     assert lb.item() >= 1.0 - 1e-5  # E * sum f*P is at least 1 (perfect balance)
     assert torch.isfinite(z) and 0.0 <= drop.item() <= 1.0
+    assert load.shape == (4,) and load.sum().item() == pytest.approx(3 * 5 * 2)
 
 
 def test_moe_drops_tokens_over_capacity_in_training_but_never_in_eval():
@@ -607,10 +608,10 @@ def test_moe_drops_tokens_over_capacity_in_training_but_never_in_eval():
     torch.nn.init.normal_(mlp.c_proj.weight, std=0.02)
     x = torch.randn(2, 16, 32)
     mlp.train()
-    _, (_, _, drop) = mlp(x)
+    _, (_, _, drop, _) = mlp(x)
     assert drop.item() >= 0.75 - 1e-6  # capacity 0.25 x fair share: at most a quarter of tokens fit
     mlp.eval()
-    _, (_, _, drop) = mlp(x)
+    _, (_, _, drop, _) = mlp(x)
     assert drop.item() == 0.0
 
 
@@ -689,3 +690,626 @@ def test_moe_from_checkpoint_round_trip():
     x = torch.randint(0, VOCAB, (2, 16))
     model.eval(), clone.eval()
     torch.testing.assert_close(model(x, x)[1], clone(x, x)[1])
+
+
+# ---------------------------------------------------------------- defaults off: bit-identity & legacy checkpoints
+
+from model import moe_shared_hidden_size  # noqa: E402
+
+
+def test_defaults_off_are_bit_identical_to_baseline_and_load_old_checkpoints():
+    """With every new switch at its default, fixed-seed logits match the pre-change code bit-for-bit,
+    and checkpoints saved before the new GPTConfig fields existed still load identically."""
+    expected_first4 = {
+        "gpt2": [0.3833668828010559, -0.20693354308605194, -0.08229152113199234, -0.19557082653045654],
+        "llama": [0.6602293252944946, -0.14783240854740143, -0.3063189685344696, -0.0026964552234858274],
+        "moe": [0.5377640128135681, -0.17647987604141235, 0.09132886677980423, -0.006956677418202162],
+    }
+    expected_loss = {
+        "gpt2": 3.719841718673706,
+        "llama": 3.562969923019409,
+        "moe": 3.562908172607422,
+    }
+    configs = {
+        "gpt2": {},
+        "llama": dict(norm="rmsnorm", mlp="swiglu", pos_emb="rope"),
+        "moe": dict(norm="rmsnorm", mlp="moe", pos_emb="rope", n_expert=4, n_expert_active=2),
+    }
+    idx = torch.arange(16).view(2, 8)
+    for name, kw in configs.items():
+        torch.manual_seed(42)
+        m = GPT(GPTConfig(block_size=16, vocab_size=64, n_layer=2, n_head=2, n_embd=32, **kw)).eval()
+        with torch.no_grad():
+            logits, loss = m(idx, idx)
+        assert logits[0, 0, :4].tolist() == expected_first4[name]
+        assert loss.item() == expected_loss[name]
+
+        # with default moe_balance='aux_loss', no expert_bias buffer is registered
+        assert not any("expert_bias" in k for k in m.state_dict())
+
+        # strip every newly added GPTConfig field to simulate an older checkpoint
+        legacy_args = asdict(m.config)
+        for key in (
+            "qk_norm", "value_residual", "moe_shared_experts", "moe_shared_hidden",
+            "moe_balance", "moe_router", "loop", "loop_prelude", "loop_recur", "loop_coda", "loop_r_infer",
+        ):
+            del legacy_args[key]
+        reloaded = GPT.from_checkpoint({"model": m.state_dict(), "model_args": legacy_args}).eval()
+        with torch.no_grad():
+            logits2, loss2 = reloaded(idx, idx)
+        assert torch.equal(logits, logits2) and torch.equal(loss, loss2)
+
+
+# ---------------------------------------------------------------- QK-Norm & Value Residual
+
+
+def test_qk_norm_and_value_residual_params_and_adamw_no_decay():
+    """QK-Norm adds per-head RMSNorm gains for q and k; Value Residual adds v_lambda (init 0.5) on layers > 0;
+    all of them land in AdamW's no-weight-decay group."""
+    cfg = tiny_config(n_layer=3, n_head=4, n_embd=32, norm="rmsnorm", mlp="swiglu", pos_emb="rope",
+                      qk_norm=True, value_residual=True)
+    model = GPT(cfg)
+    assert not hasattr(model.transformer.h[0].attn, "v_lambda")
+    for i, block in enumerate(model.transformer.h):
+        assert block.attn.q_norm.weight.shape == (8,)
+        assert block.attn.k_norm.weight.shape == (8,)
+        if i > 0:
+            assert block.attn.v_lambda.shape == ()
+            assert block.attn.v_lambda.item() == pytest.approx(0.5)
+
+    opt = model.configure_optimizers(0.1, 1e-3, (0.9, 0.95), "cpu")
+    decayed = {id(p) for p in opt.param_groups[0]["params"]}
+    nodecayed = {id(p) for p in opt.param_groups[1]["params"]}
+    for i, block in enumerate(model.transformer.h):
+        assert id(block.attn.q_norm.weight) in nodecayed and id(block.attn.q_norm.weight) not in decayed
+        assert id(block.attn.k_norm.weight) in nodecayed and id(block.attn.k_norm.weight) not in decayed
+        if i > 0:
+            assert id(block.attn.v_lambda) in nodecayed and id(block.attn.v_lambda) not in decayed
+
+
+@pytest.mark.parametrize("qk_norm,value_residual", [(True, False), (False, True), (True, True)],
+                         ids=["qk_norm", "value_residual", "both"])
+@pytest.mark.parametrize("manual", [False, True], ids=["flash", "manual"])
+def test_qk_norm_and_value_residual_cached_matches_uncached(qk_norm, value_residual, manual):
+    """With QK-Norm and/or Value Residual (and non-trivial learned gains/lambdas), KVCache forward
+    and greedy generate match uncached forward/generate, including past block_size."""
+    torch.manual_seed(7)
+    cfg = tiny_config(n_layer=3, n_head=2, n_embd=32, norm="rmsnorm", mlp="swiglu", pos_emb="rope",
+                      qk_norm=qk_norm, value_residual=value_residual)
+    model = GPT(cfg).eval()
+    with torch.no_grad():
+        for i, block in enumerate(model.transformer.h):
+            if qk_norm:
+                block.attn.q_norm.weight.normal_(mean=1.0, std=0.3)
+                block.attn.k_norm.weight.normal_(mean=1.0, std=0.3)
+            if value_residual and i > 0:
+                block.attn.v_lambda.fill_(0.25 if i == 1 else 0.8)
+    if manual:
+        use_manual_attention(model)
+
+    # step-by-step cached forward matches full forward
+    idx = torch.randint(0, VOCAB, (2, 12))
+    cache = KVCache(cfg.n_layer)
+    with torch.no_grad():
+        logits, _ = model(idx[:, :5], kv_cache=cache)
+        for t in range(5, 12):
+            full, _ = model(idx[:, :t])
+            torch.testing.assert_close(logits, full, atol=1e-5, rtol=1e-4)
+            logits, _ = model(idx[:, t:t + 1], kv_cache=cache)
+        full, _ = model(idx)
+        torch.testing.assert_close(logits, full, atol=1e-5, rtol=1e-4)
+
+    # greedy generation past block_size (16) matches between use_cache=True and use_cache=False
+    prompt = torch.randint(0, VOCAB, (2, 5))
+    cached = model.generate(prompt, 24, top_k=1, use_cache=True)
+    uncached = model.generate(prompt, 24, top_k=1, use_cache=False)
+    assert torch.equal(cached, uncached)
+
+
+def test_qk_norm_and_value_residual_bf16_autocast():
+    """QK-Norm + Value Residual runs forward and backward cleanly under bfloat16 autocast."""
+    cfg = tiny_config(n_layer=2, norm="rmsnorm", mlp="swiglu", pos_emb="rope", qk_norm=True, value_residual=True)
+    model = GPT(cfg)
+    x = torch.randint(0, VOCAB, (2, 8))
+    with torch.autocast("cpu", dtype=torch.bfloat16):
+        logits, loss = model(x, x)
+    assert torch.isfinite(loss)
+    loss.backward()
+    assert model.transformer.h[1].attn.v_lambda.grad is not None
+    assert model.transformer.h[0].attn.q_norm.weight.grad is not None
+
+
+# ---------------------------------------------------------------- MoE shared expert
+
+
+def test_moe_shared_expert_auto_sizes_and_active_params():
+    """Auto hidden sizes keep active MLP params matched to dense SwiGLU, and explicit overrides still win."""
+    # 768d: dense SwiGLU hidden = 2048 -> shared 1024, routed 512 -> active hidden 1024 + 2*512 = 2048 exact
+    cfg_768 = GPTConfig(n_layer=2, n_head=12, n_embd=768, bias=False, norm="rmsnorm", mlp="moe", pos_emb="rope",
+                        n_expert=8, n_expert_active=2, moe_shared_experts=1)
+    assert moe_shared_hidden_size(cfg_768) == 1024
+    assert moe_hidden_size(cfg_768) == 512
+    with torch.device("meta"):
+        moe_768 = GPT(cfg_768)
+        dense_768 = GPT(GPTConfig(n_layer=2, n_head=12, n_embd=768, bias=False, norm="rmsnorm", mlp="swiglu", pos_emb="rope"))
+    router_params = 2 * 768 * 8
+    assert moe_768.get_num_active_params() - router_params == dense_768.get_num_params()
+
+    # 1024d (Run 4): dense 2752 -> shared 1408, routed 704
+    cfg_1024 = GPTConfig(n_layer=12, n_head=16, n_embd=1024, norm="rmsnorm", mlp="moe", pos_emb="rope",
+                         n_expert=8, n_expert_active=2, moe_shared_experts=1)
+    assert moe_shared_hidden_size(cfg_1024) == 1408
+    assert moe_hidden_size(cfg_1024) == 704
+    with torch.device("meta"):
+        big_shared = GPT(cfg_1024)
+        big_dense = GPT(GPTConfig(n_layer=12, n_head=16, n_embd=1024, norm="rmsnorm", mlp="swiglu", pos_emb="rope"))
+    assert big_shared.get_num_params() == 361_584_640
+    assert big_shared.get_num_active_params() == 205_871_104
+    assert abs(big_shared.get_num_active_params() - big_dense.get_num_params()) / big_dense.get_num_params() < 0.02
+
+    # explicit overrides still work
+    cfg_ov = GPTConfig(n_embd=768, mlp="moe", moe_shared_experts=1, moe_hidden=320, moe_shared_hidden=640)
+    assert moe_hidden_size(cfg_ov) == 320 and moe_shared_hidden_size(cfg_ov) == 640
+
+
+def test_moe_shared_expert_output_dropped_tokens_and_dropless_eval():
+    """Every token gets the shared expert output even when dropped by capacity; eval stays dropless."""
+    torch.manual_seed(0)
+    cfg = GPTConfig(n_embd=32, mlp="moe", n_expert=4, n_expert_active=1,
+                    moe_shared_experts=1, capacity_factor=0.25)
+    mlp = MoEMLP(cfg)
+    with torch.no_grad():
+        torch.nn.init.normal_(mlp.c_fc.weight, std=0.05)
+        torch.nn.init.normal_(mlp.c_proj.weight, std=0.05)
+        torch.nn.init.normal_(mlp.shared.c_fc.weight, std=0.05)
+        torch.nn.init.normal_(mlp.shared.c_proj.weight, std=0.05)
+    x = torch.randn(2, 16, 32)
+    mlp.train()
+    y, (lb, z, drop, _) = mlp(x)
+    assert y.shape == x.shape
+    assert drop.item() >= 0.75 - 1e-6  # most tokens dropped by routed capacity
+    # compare against routed weights zeroed: dropped tokens must still carry the exact shared output
+    shared_out = mlp.shared(x)
+    assert shared_out.abs().max() > 1e-3
+    with torch.no_grad():
+        mlp.c_proj.weight.zero_()
+        y_dropped_routed, (_, _, drop2, _) = mlp(x)
+    assert drop2.item() >= 0.75 - 1e-6
+    torch.testing.assert_close(y_dropped_routed, shared_out)
+
+    # eval is dropless
+    mlp.eval()
+    _, (_, _, eval_drop, _) = mlp(x)
+    assert eval_drop.item() == 0.0
+
+
+def test_moe_shared_expert_c_proj_scaled_init_and_checkpoint_round_trip():
+    """shared.c_proj gets GPT-2's scaled residual init and checkpoints round-trip cleanly."""
+    torch.manual_seed(0)
+    cfg = GPTConfig(block_size=16, vocab_size=VOCAB, n_layer=8, n_head=2, n_embd=64,
+                    norm="rmsnorm", mlp="moe", pos_emb="rope", n_expert=4, n_expert_active=2,
+                    moe_shared_experts=1, qk_norm=True, value_residual=True)
+    model = GPT(cfg)
+    std = model.transformer.h[0].mlp.shared.c_proj.weight.std().item()
+    assert std == pytest.approx(0.02 / math.sqrt(2 * 8), rel=0.15)
+
+    # gradients reach routed experts, router, shared expert, qk_norm and v_lambda
+    x = torch.randint(0, VOCAB, (4, 16))
+    _, loss, aux = model(x, x, return_aux=True)
+    (loss + aux["aux_loss"]).backward()
+    for name, p in model.named_parameters():
+        assert p.grad is not None and p.grad.abs().sum() > 0, name
+
+    # checkpoint round trip
+    ckpt = {"model": model.state_dict(), "model_args": asdict(model.config)}
+    clone = GPT.from_checkpoint(ckpt).eval()
+    model.eval()
+    with torch.no_grad():
+        torch.testing.assert_close(model(x, x)[0], clone(x, x)[0])
+
+
+# ---------------------------------------------------------------- MoE auxiliary-loss-free load balancing (DeepSeek-V3)
+
+
+def test_moe_aux_free_bias_affects_selection_only_not_mixing_weights():
+    """A large positive expert_bias forces expert j to be selected for every token, while mixing weights
+    still equal the renormalised unbiased softmax probabilities of the chosen experts."""
+    torch.manual_seed(0)
+    cfg = GPTConfig(n_embd=16, mlp="moe", n_expert=4, n_expert_active=2,
+                    moe_balance="aux_free", capacity_factor=100.0)
+    mlp = MoEMLP(cfg).eval()
+    with torch.no_grad():
+        torch.nn.init.normal_(mlp.c_fc.weight, std=0.2)
+        torch.nn.init.normal_(mlp.c_proj.weight, std=0.2)
+        torch.nn.init.normal_(mlp.router.weight, std=0.5)
+        # huge bias on expert 2 forces it to be picked for every token
+        mlp.expert_bias.copy_(torch.tensor([0.0, 0.0, 100.0, 0.0]))
+
+    x = torch.randn(2, 6, 16)
+    with torch.no_grad():
+        y, (_, _, _, load) = mlp(x)
+    # expert 2 selected for all 12 tokens
+    assert load[2].item() == 12.0 and load.sum().item() == 24.0
+
+    # manually compute expected output using biased selection and unbiased renormalised probs
+    xf = x.reshape(-1, 16)
+    probs = F.linear(xf.float(), mlp.router.weight.float()).softmax(dim=-1)
+    _, top_i = (probs + mlp.expert_bias).topk(2, dim=-1)
+    assert (top_i[:, 0] == 2).all()
+    top_w = probs.gather(-1, top_i)
+    top_w = top_w / top_w.sum(dim=-1, keepdim=True)
+    # verify mixing weights are NOT dominated by the +100 bias (biased softmax would put ~1.0 on expert 2)
+    assert (top_w[:, 0] < 0.9).any()
+
+    expected = torch.zeros_like(xf)
+    for t in range(xf.size(0)):
+        for c in range(2):
+            e = top_i[t, c].item()
+            h = xf[t:t + 1] @ mlp.c_fc.weight[e]
+            g, u = h.chunk(2, dim=-1)
+            out_e = (F.silu(g) * u) @ mlp.c_proj.weight[e]
+            expected[t] += top_w[t, c] * out_e[0]
+    torch.testing.assert_close(y, expected.view_as(x), atol=1e-5, rtol=1e-5)
+
+
+def test_moe_aux_free_does_not_update_bias_in_forward_or_eval():
+    """Forward passes (in train or eval mode) never mutate expert_bias."""
+    model = tiny_moe(moe_balance="aux_free")
+    with torch.no_grad():
+        for b in model.transformer.h:
+            b.mlp.expert_bias.copy_(torch.tensor([0.1, -0.2, 0.3, -0.4]))
+    before = [b.mlp.expert_bias.clone() for b in model.transformer.h]
+    x = torch.randint(0, VOCAB, (2, 16))
+    for mode in (True, False):
+        model.train(mode)
+        model(x, x, return_aux=True)
+        for b, ref in zip(model.transformer.h, before):
+            assert torch.equal(b.mlp.expert_bias, ref)
+
+
+def test_moe_sigmoid_gating_matches_stack_exp_prototype_exactly():
+    """Production moe_router='sigmoid' matches experiments/stack_ablation/stack_exp.py lines 174-177
+    verbatim (expert index sets per token, normalised mixing weights, and full dropless MoE output),
+    for both zero and non-zero expert_bias."""
+    def prototype_gate(router_linear, sel_bias, xf, k):
+        # verbatim from experiments/stack_ablation/stack_exp.py lines 174-177
+        scores = torch.sigmoid(router_linear(xf).float())                 # (N, E)
+        idx = torch.topk(scores + sel_bias, k, dim=-1).indices            # bias only affects selection
+        w = scores.gather(1, idx)
+        w = (w / (w.sum(-1, keepdim=True) + 1e-9)).to(xf.dtype)
+        return idx, w
+
+    torch.manual_seed(42)
+    E, k, C = 6, 2, 8  # C > E so each expert can emit standard basis vector e_e
+    H = 4
+    cfg = GPTConfig(
+        n_embd=C, mlp="moe", n_expert=E, n_expert_active=k,
+        moe_hidden=H, moe_shared_experts=0, moe_balance="aux_free", moe_router="sigmoid",
+        capacity_factor=100.0,
+    )
+    mlp = MoEMLP(cfg).eval()
+    # make expert e output the exact standard basis vector e_e when x[..., -1] == 1.0,
+    # so y[..., :E] directly reveals the chosen expert indices and their exact mixing weights
+    inv_silu_1 = 1.0 / F.silu(torch.tensor(1.0)).item()
+    with torch.no_grad():
+        torch.nn.init.normal_(mlp.router.weight, std=0.8)
+        mlp.router.weight[:, -1].zero_()
+        mlp.c_fc.weight.zero_()
+        mlp.c_proj.weight.zero_()
+        for e in range(E):
+            mlp.c_fc.weight[e, -1, 0] = 1.0
+            mlp.c_fc.weight[e, -1, H] = inv_silu_1
+            mlp.c_proj.weight[e, 0, e] = 1.0
+
+    x = torch.randn(3, 5, C)
+    x[..., -1] = 1.0
+    xf = x.reshape(-1, C)
+
+    for bias_vals in (
+        torch.zeros(E),
+        torch.tensor([0.35, -0.45, 0.15, -0.25, 0.55, -0.10]),
+    ):
+        with torch.no_grad():
+            mlp.expert_bias.copy_(bias_vals)
+            y, (_, _, _, load) = mlp(x)
+            ref_idx, ref_w = prototype_gate(mlp.router, bias_vals, xf, k)
+
+        # check every token's chosen expert index set and exact mixing weights
+        yf = y.reshape(-1, C)[:, :E]
+        for t in range(xf.size(0)):
+            chosen_prod = set((yf[t] > 0).nonzero(as_tuple=True)[0].tolist())
+            chosen_ref = set(ref_idx[t].tolist())
+            assert chosen_prod == chosen_ref
+            prod_w = torch.tensor([yf[t, e].item() for e in ref_idx[t].tolist()])
+            torch.testing.assert_close(prod_w, ref_w[t], atol=1e-6, rtol=1e-6)
+
+        # per-expert load counts also match the prototype's token-count definition
+        ref_load = torch.tensor([(ref_idx == e).any(-1).sum().float() for e in range(E)])
+        assert torch.equal(load, ref_load)
+
+    # full forward parity with random routed + shared weights and non-zero bias
+    cfg_full = GPTConfig(
+        n_embd=16, mlp="moe", n_expert=6, n_expert_active=2,
+        moe_hidden=8, moe_shared_experts=1, moe_shared_hidden=12,
+        moe_balance="aux_free", moe_router="sigmoid", capacity_factor=100.0,
+    )
+    mlp_full = MoEMLP(cfg_full).eval()
+    with torch.no_grad():
+        torch.nn.init.normal_(mlp_full.router.weight, std=0.6)
+        torch.nn.init.normal_(mlp_full.c_fc.weight, std=0.2)
+        torch.nn.init.normal_(mlp_full.c_proj.weight, std=0.2)
+        torch.nn.init.normal_(mlp_full.shared.c_fc.weight, std=0.2)
+        torch.nn.init.normal_(mlp_full.shared.c_proj.weight, std=0.2)
+        bias_full = torch.tensor([-0.3, 0.4, -0.1, 0.25, -0.5, 0.15])
+        mlp_full.expert_bias.copy_(bias_full)
+
+    x_full = torch.randn(2, 7, 16)
+    xf_full = x_full.reshape(-1, 16)
+    with torch.no_grad():
+        y_prod, _ = mlp_full(x_full)
+        idx_ref, w_ref = prototype_gate(mlp_full.router, bias_full, xf_full, 2)
+        out_ref = mlp_full.shared(xf_full)
+        for e in range(6):
+            hit = idx_ref == e
+            rows = hit.any(-1).nonzero(as_tuple=True)[0]
+            if rows.numel():
+                we = (w_ref * hit).sum(-1)[rows].unsqueeze(-1)
+                h = xf_full[rows] @ mlp_full.c_fc.weight[e]
+                g, u = h.chunk(2, dim=-1)
+                exp_out = (F.silu(g) * u) @ mlp_full.c_proj.weight[e]
+                out_ref = out_ref.index_add(0, rows, we * exp_out)
+    torch.testing.assert_close(y_prod, out_ref.view_as(x_full), atol=1e-5, rtol=1e-5)
+
+
+def test_moe_sigmoid_selection_only_large_bias():
+    """In sigmoid aux_free mode, a large positive bias selects expert j for every token, while
+    mixing weights still come from the unbiased sigmoid scores."""
+    torch.manual_seed(1)
+    cfg = GPTConfig(n_embd=16, mlp="moe", n_expert=4, n_expert_active=2,
+                    moe_balance="aux_free", moe_router="sigmoid", capacity_factor=100.0)
+    mlp = MoEMLP(cfg).eval()
+    with torch.no_grad():
+        torch.nn.init.normal_(mlp.c_fc.weight, std=0.2)
+        torch.nn.init.normal_(mlp.c_proj.weight, std=0.2)
+        torch.nn.init.normal_(mlp.router.weight, std=0.5)
+        mlp.expert_bias.copy_(torch.tensor([0.0, 0.0, 100.0, 0.0]))
+
+    x = torch.randn(2, 6, 16)
+    with torch.no_grad():
+        y, (_, _, _, load) = mlp(x)
+    assert load[2].item() == 12.0 and load.sum().item() == 24.0
+
+    xf = x.reshape(-1, 16)
+    scores = torch.sigmoid(F.linear(xf.float(), mlp.router.weight.float()))
+    _, top_i = (scores + mlp.expert_bias).topk(2, dim=-1)
+    assert (top_i[:, 0] == 2).all()
+    top_w = scores.gather(-1, top_i)
+    top_w = top_w / (top_w.sum(dim=-1, keepdim=True) + 1e-9)
+    # unbiased sigmoid scores are both in (0, 1), so expert 2 does NOT dominate with ~1.0 weight
+    assert (top_w[:, 0] < 0.85).all()
+
+    expected = torch.zeros_like(xf)
+    for t in range(xf.size(0)):
+        for c in range(2):
+            e = top_i[t, c].item()
+            h = xf[t:t + 1] @ mlp.c_fc.weight[e]
+            g, u = h.chunk(2, dim=-1)
+            expected[t] += top_w[t, c] * ((F.silu(g) * u) @ mlp.c_proj.weight[e])[0]
+    torch.testing.assert_close(y, expected.view_as(x), atol=1e-5, rtol=1e-5)
+
+
+def test_moe_zero_aux_and_z_coefs_give_exact_zero_loss_and_no_grad():
+    """With moe_aux_loss_coef=0.0 and moe_z_loss_coef=0.0, aux_loss is exactly 0, contributes no
+    gradient, and skips multiplying by lb_loss/z_loss (no 0 * inf -> NaN risk)."""
+    torch.manual_seed(0)
+    cfg = GPTConfig(
+        block_size=16, vocab_size=VOCAB, n_layer=2, n_head=2, n_embd=32,
+        norm="rmsnorm", mlp="moe", pos_emb="rope", n_expert=4, n_expert_active=2,
+        moe_shared_experts=1, moe_balance="aux_free", moe_router="sigmoid",
+        moe_aux_loss_coef=0.0, moe_z_loss_coef=0.0,
+    )
+    m1 = GPT(cfg)
+    m2 = GPT(cfg)
+    m2.load_state_dict(m1.state_dict())
+    x = torch.randint(0, VOCAB, (2, 16))
+
+    _, loss1, aux1 = m1(x, x, return_aux=True)
+    assert aux1["aux_loss"].item() == 0.0
+    assert not aux1["aux_loss"].requires_grad
+    (loss1 + aux1["aux_loss"]).backward()
+
+    _, loss2 = m2(x, x)
+    loss2.backward()
+    for (n1, p1), (n2, p2) in zip(m1.named_parameters(), m2.named_parameters()):
+        assert n1 == n2
+        assert torch.equal(p1.grad, p2.grad)
+
+
+def test_moe_router_weight_decay_switch_in_configure_optimizers():
+    """configure_optimizers puts MoE routers in no-decay by default, and in decay when router_weight_decay=True."""
+    model = tiny_moe(moe_balance="aux_free", moe_router="sigmoid")
+    opt_off = model.configure_optimizers(0.1, 1e-3, (0.9, 0.95), "cpu", router_weight_decay=False)
+    dec_off = {id(p) for p in opt_off.param_groups[0]["params"]}
+    nodec_off = {id(p) for p in opt_off.param_groups[1]["params"]}
+    assert dec_off.isdisjoint(nodec_off)
+    assert len(dec_off) + len(nodec_off) == len(list(model.parameters()))
+    for block in model.transformer.h:
+        assert id(block.mlp.router.weight) in nodec_off
+
+    opt_on = model.configure_optimizers(0.1, 1e-3, (0.9, 0.95), "cpu", router_weight_decay=True)
+    dec_on = {id(p) for p in opt_on.param_groups[0]["params"]}
+    nodec_on = {id(p) for p in opt_on.param_groups[1]["params"]}
+    assert dec_on.isdisjoint(nodec_on)
+    assert len(dec_on) + len(nodec_on) == len(list(model.parameters()))
+    for block in model.transformer.h:
+        assert id(block.mlp.router.weight) in dec_on
+
+
+# ---------------------------------------------------------------- Looped transformer (loop='add')
+
+
+def tiny_looped_moe(**overrides):
+    kw = dict(
+        block_size=16, vocab_size=VOCAB, n_layer=4, n_head=2, n_embd=32,
+        dropout=0.0, norm="rmsnorm", mlp="moe", pos_emb="rope",
+        n_expert=4, n_expert_active=2, moe_shared_experts=1,
+        moe_balance="aux_free", moe_router="sigmoid",
+        moe_aux_loss_coef=0.0, moe_z_loss_coef=0.0,
+        qk_norm=True, value_residual=True,
+        loop="add", loop_prelude=1, loop_recur=2, loop_coda=1, loop_r_infer=2,
+    )
+    kw.update(overrides)
+    return GPT(GPTConfig(**kw))
+
+
+def test_loop_add_matches_run6_ablation_prototype_exactly():
+    """Production GPT.forward with loop='add' matches run6_ablation.py's loop control flow verbatim
+    for r in {1, 2, 4} and loop_bptt in {None, 2}, in both eval and train (dropout=0) modes."""
+    from contextlib import nullcontext
+
+    def prototype_reference_forward(model, idx, targets, r, bptt):
+        # verbatim control flow from experiments/run6_ablation/run6_ablation.py lines 273-294
+        T = idx.size(1)
+        x = model.transformer.drop(model.transformer.wte(idx))
+        rope = (model.rope_cos[:T], model.rope_sin[:T])
+        v1 = None
+        P, R = model.config.loop_prelude, model.config.loop_recur
+        prelude = model.transformer.h[:P]
+        recur = model.transformer.h[P:P + R]
+        coda = model.transformer.h[P + R:]
+        for b in prelude:
+            x, v1 = b(x, rope, None, 0, None, v1=v1, return_v1=True)
+        e = x
+        h = e
+        for i in range(r):
+            ctx = torch.no_grad() if (bptt is not None and i < r - bptt) else nullcontext()
+            with ctx:
+                h = model.transformer.inj_norm(h + e)
+                for b in recur:
+                    h, _ = b(h, rope, None, 0, None, v1=v1, return_v1=True)
+        for b in coda:
+            h, v1 = b(h, rope, None, 0, None, v1=v1, return_v1=True)
+        logits = model.lm_head(model.transformer.ln_f(h))
+        loss = F.cross_entropy(logits.view(-1, logits.size(-1)), targets.view(-1), ignore_index=-1)
+        return logits, loss
+
+    torch.manual_seed(7)
+    model = tiny_looped_moe()
+    with torch.no_grad():
+        model.transformer.inj_norm.weight.normal_(mean=1.0, std=0.2)
+        for i, b in enumerate(model.transformer.h):
+            b.mlp.expert_bias.copy_(torch.tensor([0.2, -0.3, 0.1, -0.1]) * (i + 1))
+            if i > 0:
+                b.attn.v_lambda.fill_(0.3 + 0.1 * i)
+    idx = torch.randint(0, VOCAB, (2, 12))
+    tgt = torch.randint(0, VOCAB, (2, 12))
+
+    for mode in (False, True):  # eval and train (dropout=0)
+        model.train(mode)
+        for r in (1, 2, 4):
+            for bptt in (None, 2):
+                logits_prod, loss_prod = model(idx, tgt, loop_r=r, loop_bptt=bptt)
+                logits_ref, loss_ref = prototype_reference_forward(model, idx, tgt, r, bptt)
+                assert torch.equal(logits_prod, logits_ref)
+                assert torch.equal(loss_prod, loss_ref)
+
+
+def test_loop_add_truncated_bptt_grads_and_v1_passthrough():
+    """With r=4, bptt=2: h.requires_grad before each loop is [True, False, False, True], prelude and
+    inj_norm weights get non-zero grads, and every recurrent/coda block receives block 0's exact v1."""
+    torch.manual_seed(11)
+    model = tiny_looped_moe().train()
+    captured = {"v1_b0": None, "v1_seen": []}
+
+    def hook_b0(mod, inp, out):
+        captured["v1_b0"] = out[1]
+
+    def hook_other(mod, inp, kwargs):
+        captured["v1_seen"].append(kwargs["v1"])
+
+    handles = [model.transformer.h[0].attn.register_forward_hook(hook_b0)]
+    for b in model.transformer.h[1:]:
+        handles.append(b.attn.register_forward_pre_hook(hook_other, with_kwargs=True))
+
+    model._debug_h_req_grad = []
+    idx = torch.randint(0, VOCAB, (2, 12))
+    tgt = torch.randint(0, VOCAB, (2, 12))
+    _, loss = model(idx, tgt, loop_r=4, loop_bptt=2)
+    loss.backward()
+    for h in handles:
+        h.remove()
+
+    assert model._debug_h_req_grad == [True, False, False, True]
+    model._debug_h_req_grad = None
+
+    # 2 recurrent blocks x 4 loops + 1 coda block = 9 calls after prelude
+    assert captured["v1_b0"] is not None and len(captured["v1_seen"]) == 9
+    assert all(v is captured["v1_b0"] for v in captured["v1_seen"])
+
+    prelude_grad = sum(p.grad.abs().sum().item() for p in model.transformer.h[0].parameters() if p.grad is not None)
+    assert prelude_grad > 0.0
+    assert model.transformer.inj_norm.weight.grad is not None
+    assert model.transformer.inj_norm.weight.grad.abs().sum().item() > 0.0
+
+
+def test_loop_add_moe_load_accumulates_recurrent_calls_and_updates_bias():
+    """expert_load has n_layer rows: prelude/coda rows sum N*k, recurrent rows sum r*N*k; update_expert_bias works."""
+    import train
+
+    torch.manual_seed(3)
+    model = tiny_looped_moe(n_layer=5, loop_prelude=1, loop_recur=3, loop_coda=1).train()
+    B, T = 2, 12
+    N, k = B * T, model.config.n_expert_active
+    idx = torch.randint(0, VOCAB, (B, T))
+    for r in (1, 3, 4):
+        _, _, aux = model(idx, idx, return_aux=True, loop_r=r, loop_bptt=2)
+        load = aux["expert_load"]
+        assert load.shape == (5, model.config.n_expert)
+        assert load[0].sum().item() == pytest.approx(N * k)          # prelude
+        for u in (1, 2, 3):
+            assert load[u].sum().item() == pytest.approx(r * N * k)  # recurrent (summed over r calls)
+        assert load[4].sum().item() == pytest.approx(N * k)          # coda
+
+    before = [b.mlp.expert_bias.clone() for b in model.transformer.h]
+    train.update_expert_bias(model, load, rate=0.01, ddp=False)
+    for i, b in enumerate(model.transformer.h):
+        expected = before[i] + 0.01 * torch.sign(load[i].mean() - load[i])
+        torch.testing.assert_close(b.mlp.expert_bias, expected)
+
+
+def test_loop_add_kv_cache_generate_matches_uncached_and_num_kv_layers():
+    """GPT.generate with KVCache matches uncached greedy generation for loop='add' at r=2 (including past block_size)."""
+    torch.manual_seed(5)
+    model = tiny_looped_moe(block_size=12, loop_r_infer=2).eval()
+    assert model.num_kv_layers() == 1 + 2 * 2 + 1 == 6
+    assert model.num_kv_layers(4) == 1 + 2 * 4 + 1 == 10
+    with torch.no_grad():
+        model.transformer.inj_norm.weight.normal_(mean=1.0, std=0.2)
+        for i, b in enumerate(model.transformer.h):
+            b.mlp.expert_bias.copy_(torch.tensor([0.3, -0.2, 0.1, -0.4]) * (i + 1))
+            if i > 0:
+                b.attn.v_lambda.fill_(0.25 + 0.15 * i)
+
+    prompt = torch.randint(0, VOCAB, (2, 5))
+    cached = model.generate(prompt, 16, top_k=1, use_cache=True)
+    uncached = model.generate(prompt, 16, top_k=1, use_cache=False)
+    assert torch.equal(cached, uncached)
+
+
+def test_loop_add_estimate_mfu_and_validation():
+    """estimate_mfu accounts for grad passes (6N+12HQT) vs no-grad passes (2N+4HQT); invalid loop configs raise."""
+    model = tiny_looped_moe(n_layer=4, loop_prelude=1, loop_recur=2, loop_coda=1)
+    m_r1 = model.estimate_mfu(4, 0.5, loop_r=1, loop_bptt=2)
+    m_r2 = model.estimate_mfu(4, 0.5, loop_r=2, loop_bptt=2)
+    m_r4_bptt2 = model.estimate_mfu(4, 0.5, loop_r=4, loop_bptt=2)
+    m_r4_full = model.estimate_mfu(4, 0.5, loop_r=4, loop_bptt=None)
+    assert m_r1 < m_r2 < m_r4_bptt2 < m_r4_full
+
+    with pytest.raises(ValueError, match="unknown loop"):
+        GPT(GPTConfig(loop="cat", n_layer=4, loop_prelude=1, loop_recur=2, loop_coda=1))
+    with pytest.raises(ValueError, match="must equal n_layer"):
+        GPT(GPTConfig(loop="add", n_layer=4, loop_prelude=1, loop_recur=1, loop_coda=1))
+    with pytest.raises(ValueError, match="loop_recur"):
+        GPT(GPTConfig(loop="add", n_layer=4, loop_prelude=2, loop_recur=0, loop_coda=2))
+    with pytest.raises(ValueError, match="loop_r_infer"):
+        GPT(GPTConfig(loop="add", n_layer=4, loop_prelude=1, loop_recur=2, loop_coda=1, loop_r_infer=0))

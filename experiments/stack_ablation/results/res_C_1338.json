@@ -1,0 +1,65 @@
+{
+  "ok": true,
+  "args": {
+    "data": "/mnt/e/AI_ML/Prac/NanoGpt/shakespeare_input.txt",
+    "out": "res_C_1338.json.tmp",
+    "seed": 1338,
+    "steps": 300,
+    "eval_interval": 50,
+    "eval_batches": 16,
+    "batch_size": 16,
+    "block_size": 128,
+    "lr": 0.001,
+    "muon_lr": 0.02,
+    "threads": 2,
+    "opt": "muon",
+    "sched": "wsd",
+    "bias_gamma": 0.01,
+    "qk_norm": true,
+    "vres": true,
+    "relu2": false,
+    "moe": false
+  },
+  "n_params": 1784451,
+  "final_val_loss": 1.71032,
+  "final_train_loss": 1.66348,
+  "wall_s": 273.46,
+  "tokens_per_sec": 2246.8,
+  "moe_max_over_mean_load": null,
+  "curve": [
+    {
+      "step": 0,
+      "val_loss": 4.36964
+    },
+    {
+      "step": 50,
+      "val_loss": 2.26362,
+      "elapsed_s": 47.11
+    },
+    {
+      "step": 100,
+      "val_loss": 2.01225,
+      "elapsed_s": 98.63
+    },
+    {
+      "step": 150,
+      "val_loss": 1.89074,
+      "elapsed_s": 146.47
+    },
+    {
+      "step": 200,
+      "val_loss": 1.82256,
+      "elapsed_s": 193.96
+    },
+    {
+      "step": 250,
+      "val_loss": 1.7692,
+      "elapsed_s": 237.41
+    },
+    {
+      "step": 300,
+      "val_loss": 1.71032,
+      "elapsed_s": 273.46
+    }
+  ]
+}

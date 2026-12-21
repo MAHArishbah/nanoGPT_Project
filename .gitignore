@@ -11,6 +11,8 @@
 !/unitTests/
 !/Test_files/
 !/inference/
+!/app/
+!/experiments/
 
 # never commit these, even inside allowed folders
 __pycache__/
@@ -18,6 +20,11 @@ __pycache__/
 *.pt
 data/fineweb/
 data/hellaswag/
+data/sft/
+data/sft_test/
+data/hf_cache/
+data/dpo/
+data/sft_v2/
 Test_files/test.txt
 unitTests/README.md
 Code_Understanding/

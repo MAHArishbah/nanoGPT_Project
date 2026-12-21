@@ -119,3 +119,11 @@ class Scheduler:
     def finish(self, seq: Sequence) -> None:
         self.running.remove(seq)
         self.bm.free(seq)
+
+    def abort(self, seq: Sequence) -> None:
+        """Drop seq wherever it is (waiting or running) and free its blocks."""
+        if seq in self.running:
+            self.running.remove(seq)
+        elif seq in self.waiting:
+            self.waiting.remove(seq)
+        self.bm.free(seq)

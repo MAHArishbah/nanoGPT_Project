@@ -17,19 +17,24 @@ Every setting lives in config/train_config.py.
 
 import math
 import os
+import sys
 import time
 import dataclasses
 from contextlib import nullcontext
 from dataclasses import asdict
 from pathlib import Path
 
+import numpy as np
 import torch
+import numpy as np
 import torch.distributed as dist
 from torch.nn.parallel import DistributedDataParallel as DDP
 
 from config import TrainConfig
 from dataset import build_dataloaders
-from model import GPT, GPTConfig
+# from model import GPT, GPTConfig, moe_shared_hidden_size
+from model import GPT, GPTConfig, MoEMLP, moe_shared_hidden_size
+from muon import build_muon_optimizer
 
  # ---------------------------------------------------------------- Globals
 
@@ -52,6 +57,33 @@ RESUME_MAY_DIFFER = {
     "wandb_log", "wandb_project", "wandb_run_name", "max_epochs",
     "num_workers", "backend", "device", "dtype", "compile",
     "ckpt_interval", "train_files",
+    # "wsd_decay_start", "max_iters",
+    # "wsd_decay_start", "max_iters", "stop_at_step",
+    # "wsd_decay_start", "max_iters", "stop_at_step", "save_stable_ckpt", "wandb_fresh_run",
+    "wsd_decay_start", "max_iters", "stop_at_step", "save_stable_ckpt", "wandb_fresh_run",
+    "lawa_interval", "lawa_k", "moe_bias_update_rate",
+}
+# defaults for training fields added after older checkpoints were saved, so old checkpoints
+# still resume cleanly with default settings (and refuse e.g. switching to optimizer='muon')
+LEGACY_TRAIN_DEFAULTS = {
+    "optimizer": "adamw",
+    "muon_lr": 0.02,
+    "muon_momentum": 0.95,
+    "muon_weight_decay": 0.01,
+    "muon_ns_steps": 5,
+    "lr_schedule": "cosine",
+    "wsd_decay_frac": 0.2,
+    "wsd_decay_start": 0,
+    "max_iters": 0,
+    "stop_at_step": 0,
+    "moe_bias_update_rate": 0.001,
+    "router_weight_decay": False,
+    "save_stable_ckpt": True,
+    "wandb_fresh_run": False,
+    "loop_r_train": "1,2,3,4",
+    "loop_bptt": 2,
+    "lawa_interval": 0,
+    "lawa_k": 5,
 }
  # ---------------------------------------------------------------- util functions
 
@@ -60,6 +92,27 @@ def resolve_device(name):
     if name == "auto":
         return "cuda" if torch.cuda.is_available() else "cpu"
     return name
+
+
+@torch.no_grad()
+def update_expert_bias(raw_model, load_accum, rate, ddp=None):
+    """Update each MoE layer's DeepSeek-V3 expert_bias in place once per optimizer step.
+
+    Under DDP, all-reduces load_accum across ranks first so every rank applies the identical
+    update. Runs in place on raw_model's buffers so torch.compile never recompiles.
+    sft.py and dpo.py never call this helper, so expert_bias stays frozen during fine-tuning.
+    """
+    if ddp is None:
+        ddp = dist.is_available() and dist.is_initialized()
+    loads = load_accum.clone() if ddp else load_accum
+    if ddp:
+        dist.all_reduce(loads, op=dist.ReduceOp.SUM)
+    moe_layers = [m for m in raw_model.modules() if isinstance(m, MoEMLP) and hasattr(m, "expert_bias")]
+    assert len(moe_layers) == loads.size(0), f"expected {len(moe_layers)} aux_free MoE layers, got {loads.size(0)}"
+    for i, mlp in enumerate(moe_layers):
+        mean = loads[i].mean()
+        mlp.expert_bias.add_(rate * torch.sign(mean - loads[i]))
+    return loads
 
 
 def setup_distributed(cfg):
@@ -107,19 +160,61 @@ def get_autocast_context(device_type, dtype):
     raise ValueError(f"unsupported dtype {dtype!r}, use 'bfloat16' or 'float32'")
 
 
-def get_lr(it, cfg, warmup_iters, lr_decay_iters):
-    """Learning rate for optimizer step it: linear warmup, then cosine decay down to min_lr."""
-    # linear warmup
+def wsd_decay_start_step(cfg, warmup_iters, lr_decay_iters):
+    """Return the optimizer step where WSD switches from stable to linear decay.
+
+    Shared by get_lr_and_phase, the startup printout and the pre-decay checkpoint trigger so they
+    can never disagree.
+    """
+    wsd_start = getattr(cfg, "wsd_decay_start", 0)
+    if wsd_start > 0:
+        return wsd_start
+    wsd_frac = getattr(cfg, "wsd_decay_frac", 0.2)
+    return max(warmup_iters, lr_decay_iters - int(wsd_frac * lr_decay_iters))
+
+
+def get_lr_and_phase(it, cfg, warmup_iters, lr_decay_iters):
+    """Return (lr, phase) for optimizer step it. phase is 'warmup', 'stable' or 'decay'.
+
+    Supports 'cosine' (default: linear warmup then cosine decay to min_lr) and 'wsd'
+    (linear warmup, constant learning_rate, then linear decay to min_lr over the last
+    wsd_decay_frac of steps, or starting at wsd_decay_start when > 0).
+    """
+    schedule = getattr(cfg, "lr_schedule", "cosine")
+    if schedule not in ("cosine", "wsd"):
+        raise ValueError(f"unknown lr_schedule {schedule!r}, use 'cosine' or 'wsd'")
+    # linear warmup (shared by cosine and wsd)
     if it < warmup_iters:
-        return cfg.learning_rate * (it + 1) / (warmup_iters + 1)
+        return cfg.learning_rate * (it + 1) / (warmup_iters + 1), "warmup"
+    if schedule == "wsd":
+        # wsd_start = getattr(cfg, "wsd_decay_start", 0)
+        # if wsd_start > 0:
+        #     decay_start = wsd_start
+        # else:
+        #     wsd_frac = getattr(cfg, "wsd_decay_frac", 0.2)
+        #     decay_start = max(warmup_iters, lr_decay_iters - int(wsd_frac * lr_decay_iters))
+        decay_start = wsd_decay_start_step(cfg, warmup_iters, lr_decay_iters)
+        if it < decay_start:
+            return cfg.learning_rate, "stable"
+        if it >= lr_decay_iters:
+            return cfg.min_lr, "decay"
+        decay_ratio = (it - decay_start) / max(1, lr_decay_iters - decay_start)
+        coeff = 1.0 - decay_ratio  # goes linearly from 1 to 0
+        return cfg.min_lr + coeff * (cfg.learning_rate - cfg.min_lr), "decay"
+    # cosine decay (default): unchanged from original get_lr
     # past the decay window, hold at the minimum
     if it > lr_decay_iters:
-        return cfg.min_lr
+        return cfg.min_lr, "decay"
     # cosine decay from learning_rate down to min_lr
     decay_ratio = (it - warmup_iters) / (lr_decay_iters - warmup_iters)
     assert 0 <= decay_ratio <= 1
     coeff = 0.5 * (1.0 + math.cos(math.pi * decay_ratio))  # goes from 1 to 0
-    return cfg.min_lr + coeff * (cfg.learning_rate - cfg.min_lr)
+    return cfg.min_lr + coeff * (cfg.learning_rate - cfg.min_lr), "decay"
+
+
+def get_lr(it, cfg, warmup_iters, lr_decay_iters):
+    """Learning rate for optimizer step it: linear warmup, then cosine or WSD decay down to min_lr."""
+    return get_lr_and_phase(it, cfg, warmup_iters, lr_decay_iters)[0]
 
 
 # @torch.no_grad()
@@ -179,6 +274,34 @@ def save_checkpoint(obj, path):
     os.replace(tmp_path, path)
 
 
+def save_lawa_snapshot(raw_model, model_args, run_config, epoch, iter_num, out_dir, lawa_k):
+    """Save an fp32 LAWA snapshot (parameters + buffers) atomically and prune beyond the newest lawa_k."""
+    lawa_dir = out_dir / "lawa"
+    lawa_dir.mkdir(parents=True, exist_ok=True)
+    # preserve shared storage (tied wte/lm_head) so snapshots don't store the 51.5M embedding table twice
+    seen = {}
+    snap_sd = {}
+    for k, v in raw_model.state_dict().items():
+        storage_key = (v.data_ptr(), v.shape, v.stride(), v.dtype)
+        if storage_key not in seen:
+            seen[storage_key] = v.detach().cpu().float() if v.is_floating_point() else v.detach().cpu()
+        snap_sd[k] = seen[storage_key]
+    snap = {
+        "model": snap_sd,
+        "model_args": model_args,
+        "config": run_config,
+        "epoch": epoch,
+        "iter_num": iter_num,
+    }
+    snap_path = lawa_dir / f"snap_{iter_num:06d}.pt"
+    save_checkpoint(snap, snap_path)
+    snaps = sorted(lawa_dir.glob("snap_*.pt"))
+    if len(snaps) > lawa_k:
+        for old in snaps[:-lawa_k]:
+            old.unlink()
+    return snap_path
+
+
 def load_resume_checkpoint(ckpt_path, device):
     """Load the rolling checkpoint that train.py writes at every evaluation."""
     if not ckpt_path.exists():
@@ -214,7 +337,7 @@ def verify_resume_config(checkpoint, run_config, data_stats):
         if saved != run_config[key]:
             mismatches.append(f"{key}: checkpoint={saved!r}, current={run_config[key]!r}")
 
-    saved_config = checkpoint["config"]
+    saved_config = {**LEGACY_TRAIN_DEFAULTS, **checkpoint["config"]}
     for key in sorted(set(saved_config) | set(run_config)):
         # model keys were compared above, and init_from is always 'resume' at this point
         if key in MODEL_ARG_KEYS or key == "init_from":
@@ -224,6 +347,11 @@ def verify_resume_config(checkpoint, run_config, data_stats):
             continue
         if key in RESUME_MAY_DIFFER:
             print(f"note: {key} changed since the checkpoint: {old!r} -> {new!r}")
+        elif key == "optimizer":
+            mismatches.append(
+                f"optimizer: checkpoint={old!r}, current={new!r} "
+                f"(cannot load optimizer state saved with a different optimizer)"
+            )
         else:
             mismatches.append(f"{key}: checkpoint={old!r}, current={new!r}")
 
@@ -299,13 +427,67 @@ def main(cfg):
             f"the train split has {len(train_loader)} micro-batches per process, fewer than the "
             f"{grad_accum_steps} needed for one optimizer step; lower total_batch_size or use more data"
         )
-    total_iters = cfg.max_epochs * steps_per_epoch
+    if cfg.optimizer not in ("adamw", "muon"):
+        raise ValueError(f"unknown optimizer {cfg.optimizer!r}, use 'adamw' or 'muon'")
+    if cfg.lr_schedule not in ("cosine", "wsd"):
+        raise ValueError(f"unknown lr_schedule {cfg.lr_schedule!r}, use 'cosine' or 'wsd'")
+    if cfg.moe_balance not in ("aux_loss", "aux_free"):
+        raise ValueError(f"unknown moe_balance {cfg.moe_balance!r}, use 'aux_loss' or 'aux_free'")
+    if cfg.moe_balance == "aux_free" and cfg.mlp != "moe":
+        raise ValueError("moe_balance='aux_free' requires mlp='moe'")
+    if cfg.moe_router not in ("softmax", "sigmoid"):
+        raise ValueError(f"unknown moe_router {cfg.moe_router!r}, use 'softmax' or 'sigmoid'")
+    if cfg.moe_router == "sigmoid" and (cfg.mlp != "moe" or cfg.moe_balance != "aux_free"):
+        raise ValueError("moe_router='sigmoid' requires mlp='moe' and moe_balance='aux_free'")
+    if cfg.loop not in ("none", "add"):
+        raise ValueError(f"unknown loop {cfg.loop!r}, use 'none' or 'add'")
+    r_train_list = None
+    if cfg.loop == "add":
+        if cfg.loop_prelude + cfg.loop_recur + cfg.loop_coda != cfg.n_layer:
+            raise ValueError(
+                f"loop_prelude ({cfg.loop_prelude}) + loop_recur ({cfg.loop_recur}) + "
+                f"loop_coda ({cfg.loop_coda}) must equal n_layer ({cfg.n_layer})"
+            )
+        if cfg.loop_recur < 1:
+            raise ValueError(f"loop_recur ({cfg.loop_recur}) must be >= 1 when loop='add'")
+        if cfg.loop_r_infer < 1:
+            raise ValueError(f"loop_r_infer ({cfg.loop_r_infer}) must be >= 1 when loop='add'")
+        r_train_list = [int(x.strip()) for x in cfg.loop_r_train.split(",") if x.strip()]
+        if not r_train_list or any(r < 1 for r in r_train_list):
+            raise ValueError(f"loop_r_train ({cfg.loop_r_train!r}) must list positive integers")
+        if cfg.loop_bptt < 1:
+            raise ValueError(f"loop_bptt ({cfg.loop_bptt}) must be >= 1 when loop='add'")
+    if cfg.lawa_interval > 0 and cfg.lawa_k < 1:
+        raise ValueError(f"lawa_k ({cfg.lawa_k}) must be >= 1 when lawa_interval > 0")
+
+    total_iters = cfg.max_iters if cfg.max_iters > 0 else cfg.max_epochs * steps_per_epoch
+    num_epochs = math.ceil(total_iters / steps_per_epoch) if cfg.max_iters > 0 else cfg.max_epochs
     warmup_iters = int(cfg.warmup_frac * total_iters)
+    if cfg.lr_schedule == "wsd" and cfg.wsd_decay_start > 0 and cfg.wsd_decay_start >= total_iters:
+        raise ValueError(
+            f"wsd_decay_start ({cfg.wsd_decay_start}) must be less than total_iters ({total_iters}), "
+            f"otherwise the WSD decay phase would never run"
+        )
+    wsd_decay_step = wsd_decay_start_step(cfg, warmup_iters, total_iters) if cfg.lr_schedule == "wsd" else None
     if master_process:
         print(f"train tokens: {data_stats['train_tokens']:,} | val tokens: {data_stats['val_tokens']:,}")
+        sched_info = cfg.lr_schedule
+        if cfg.lr_schedule == "wsd":
+            # decay_start = (
+            #     cfg.wsd_decay_start
+            #     if cfg.wsd_decay_start > 0
+            #     else max(warmup_iters, total_iters - int(cfg.wsd_decay_frac * total_iters))
+            # )
+            # sched_info = f"wsd (decay from step {decay_start})"
+            sched_info = f"wsd (decay from step {wsd_decay_step})"
+        stop_info = f", stop_at_step={cfg.stop_at_step}" if cfg.stop_at_step > 0 else ""
+        # print(
+        #     f"1 epoch = {len(train_loader)} micro-batches per process = {steps_per_epoch} optimizer steps; "
+        #     f"Total {total_iters} steps ({warmup_iters} warmup, schedule={sched_info})"
+        # )
         print(
             f"1 epoch = {len(train_loader)} micro-batches per process = {steps_per_epoch} optimizer steps; "
-            f"Total {cfg.max_epochs} epochs = {total_iters} steps ({warmup_iters} warmup)"
+            f"Total {total_iters} steps ({warmup_iters} warmup, schedule={sched_info}{stop_info})"
         )
     # import sys; sys.exit(0)
     # ---------------------------------------------------------------- model
@@ -330,7 +512,8 @@ def main(cfg):
         best_epoch = checkpoint["best_epoch"]
         # checkpoints from before eval_interval existed only evaluated at the end of an epoch
         best_iter = checkpoint.get("best_iter", (best_epoch + 1) * steps_per_epoch)
-        wandb_run_id = checkpoint["wandb_run_id"]
+        # wandb_run_id = checkpoint["wandb_run_id"]
+        wandb_run_id = None if cfg.wandb_fresh_run else checkpoint["wandb_run_id"]
         if master_process:
             print(
                 f"resuming at epoch {start_epoch}, step {iter_num} "
@@ -354,13 +537,54 @@ def main(cfg):
     run_config.update(model_args)  # checkpoints record the real architecture
     model.to(device)
 
-    optimizer = model.configure_optimizers(cfg.weight_decay, cfg.learning_rate, (cfg.beta1, cfg.beta2), device_type) #always ADAMW , TODO add option to have another optim as well  
+    if cfg.optimizer == "muon":
+        # optimizer = build_muon_optimizer(
+        #     model,
+        #     cfg.weight_decay,
+        #     cfg.learning_rate,
+        #     (cfg.beta1, cfg.beta2),
+        #     device_type,
+        #     muon_lr=cfg.muon_lr,
+        #     muon_momentum=cfg.muon_momentum,
+        #     muon_weight_decay=cfg.muon_weight_decay,
+        #     muon_ns_steps=cfg.muon_ns_steps,
+        # )
+        optimizer = build_muon_optimizer(
+            model,
+            cfg.weight_decay,
+            cfg.learning_rate,
+            (cfg.beta1, cfg.beta2),
+            device_type,
+            muon_lr=cfg.muon_lr,
+            muon_momentum=cfg.muon_momentum,
+            muon_weight_decay=cfg.muon_weight_decay,
+            muon_ns_steps=cfg.muon_ns_steps,
+            router_weight_decay=cfg.router_weight_decay,
+        )
+        opt_name = "Muon + AdamW"
+    else:
+        # optimizer = model.configure_optimizers(cfg.weight_decay, cfg.learning_rate, (cfg.beta1, cfg.beta2), device_type)
+        optimizer = model.configure_optimizers(
+            cfg.weight_decay,
+            cfg.learning_rate,
+            (cfg.beta1, cfg.beta2),
+            device_type,
+            router_weight_decay=cfg.router_weight_decay,
+        )
+        opt_name = "AdamW (fused)" if optimizer.defaults.get("fused") else "AdamW"
     if checkpoint is not None:
-        optimizer.load_state_dict(checkpoint["optimizer"])  # restores AdamW's moment estimates
+        optimizer.load_state_dict(checkpoint["optimizer"])  # restores optimizer state (AdamW, or Muon + AdamW)
     checkpoint = None  # free the memory held by the loaded checkpoint
 
     raw_model = model  # the plain module: clean state_dict keys for saving, and estimate_mfu
     if cfg.compile:
+        if model_args["loop"] == "add":
+            torch._dynamo.config.cache_size_limit = max(torch._dynamo.config.cache_size_limit, 16)
+            if master_process:
+                print(
+                    f"loop='add' with torch.compile: cache_size_limit={torch._dynamo.config.cache_size_limit} "
+                    f"(expects one compile per distinct r plus eval)"
+                )
         if master_process:
             print("compiling the model... (takes a minute)")
         model = torch.compile(model) #assignment is necesary , doesnt work otherwise as torch.compile returns a new object wraped around
@@ -377,19 +601,59 @@ def main(cfg):
             print(f"eval only: train loss {losses['train']:.4f}, val loss {losses['val']:.4f}")
         cleanup_distributed(ddp)
         return
-    if start_epoch >= cfg.max_epochs:
+    if iter_num >= total_iters:
         if master_process:
-            print(f"TRAINING FINISHED ! all {cfg.max_epochs} epochs are done, raise max_epochs in train config to keep training")
+            print(
+                f"nothing to do: all {total_iters} steps are done "
+                f"(raise max_epochs or max_iters in train config to keep training)"
+            )
+        cleanup_distributed(ddp)
+        return
+    if 0 < cfg.stop_at_step <= iter_num:
+        if master_process:
+            print(
+                f"nothing to do before stop_at_step={cfg.stop_at_step} "
+                f"(checkpoint is already at step {iter_num}); raise stop_at_step or set it to 0 to continue"
+            )
         cleanup_distributed(ddp)
         return
 
     # ---------------------------------------------------------------- logging
+    aux_free = model_args["mlp"] == "moe" and model_args["moe_balance"] == "aux_free"
+    looped = model_args["loop"] == "add"
+    n_moe_layers = sum(1 for m in raw_model.modules() if isinstance(m, MoEMLP))
+    if model_args["mlp"] == "moe":
+        shared_tag = f"+{model_args['moe_shared_experts']}s" if model_args["moe_shared_experts"] > 0 else ""
+        mlp_tag = f"moe{model_args['n_expert']}x{model_args['n_expert_active']}{shared_tag}"
+    else:
+        mlp_tag = model_args["mlp"]
+    arch = f"{model_args['norm']}-{mlp_tag}-{model_args['pos_emb']}"
+    if master_process:
+        extras = []
+        if model_args["qk_norm"]:
+            extras.append("qk_norm")
+        if model_args["value_residual"]:
+            extras.append("value_residual")
+        if model_args["mlp"] == "moe":
+            extras.append(model_args["moe_balance"])
+            if model_args["moe_router"] != "softmax":
+                extras.append(model_args["moe_router"])
+        if looped:
+            extras.append(f"loop{model_args['loop_prelude']}x{model_args['loop_recur']}x{model_args['loop_coda']}")
+        extra_str = f" ({', '.join(extras)})" if extras else ""
+        print(f"arch: {model_args['n_layer']}L-{model_args['n_embd']}d-{arch}{extra_str} | optimizer: {opt_name}")
+
     use_wandb = cfg.wandb_log and master_process
     if use_wandb:
         import wandb
 
-        arch = f"{model_args['norm']}-{model_args['mlp']}-{model_args['pos_emb']}"
         n_params = raw_model.get_num_params()
+        if not cfg.decay_lr:
+            lr_sched_desc = "constant"
+        elif cfg.lr_schedule == "wsd":
+            lr_sched_desc = "linear warmup + stable + linear decay (WSD) to min_lr, per step"
+        else:
+            lr_sched_desc = "linear warmup + cosine decay to min_lr, per step"
         # shown in W&B but kept out of run_config: run_config goes into checkpoints and is compared
         # on resume, and these may change (a resumed run can land on another GPU)
         wandb_extra = {
@@ -409,8 +673,8 @@ def main(cfg):
             "train_tokens": data_stats["train_tokens"],
             "val_tokens": data_stats["val_tokens"],
             # optimisation, derived from the settings
-            "optimizer": "AdamW (fused)" if optimizer.defaults.get("fused") else "AdamW", #reporting if optimiser is actually using fused
-            "lr_schedule": "linear warmup + cosine decay to min_lr, per step" if cfg.decay_lr else "constant",
+            "optimizer": opt_name,
+            "lr_schedule": lr_sched_desc,
             "grad_accum_steps": grad_accum_steps,
             "world_size": world_size,
             "steps_per_epoch": steps_per_epoch,
@@ -423,22 +687,50 @@ def main(cfg):
             "num_params_active": raw_model.get_num_active_params(),
             "n_expert": model_args["n_expert"] if model_args["mlp"] == "moe" else 0,
             "n_expert_active": model_args["n_expert_active"] if model_args["mlp"] == "moe" else 0,
+            "moe_shared_experts": model_args["moe_shared_experts"] if model_args["mlp"] == "moe" else 0,
+            "moe_shared_hidden": (
+                moe_shared_hidden_size(raw_model.config)
+                if (model_args["mlp"] == "moe" and model_args["moe_shared_experts"] > 0)
+                else 0
+            ),
             "capacity_factor": model_args["capacity_factor"] if model_args["mlp"] == "moe" else 0,
             # system
             "device_name": torch.cuda.get_device_name(device) if device_type == "cuda" else "cpu",
             "torch_version": torch.__version__,
             "matmul_precision": "high (TF32)",
         }
-        # a resumed run reuses the stored run id, so it keeps logging to the same W&B run
-        run = wandb.init(
+        tags = [model_args["norm"], mlp_tag, model_args["pos_emb"], cfg.optimizer, cfg.lr_schedule]
+        if model_args["qk_norm"]:
+            tags.append("qk_norm")
+        if model_args["value_residual"]:
+            tags.append("value_residual")
+        if model_args["mlp"] == "moe":
+            tags.append(model_args["moe_balance"])
+            if model_args["moe_router"] != "softmax":
+                tags.append(model_args["moe_router"])
+        if looped:
+            tags.append("loop_add")
+        # a resumed run reuses the stored run id unless wandb_fresh_run is True
+        # run = wandb.init(
+        #     project=cfg.wandb_project,
+        #     # an empty wandb_run_name gets one from the architecture, e.g. "12L-1024d-rmsnorm-moe8x2+1s-rope"
+        #     name=cfg.wandb_run_name or f"{model_args['n_layer']}L-{model_args['n_embd']}d-{arch}",# if config run name empty
+        #     tags=tags,
+        #     config=run_config,
+        #     id=wandb_run_id,
+        #     resume="allow",
+        # )
+        wandb_init_kwargs = dict(
             project=cfg.wandb_project,
-            # an empty wandb_run_name gets one from the architecture, e.g. "12L-768d-rmsnorm-swiglu-rope"
+            # an empty wandb_run_name gets one from the architecture, e.g. "12L-1024d-rmsnorm-moe8x2+1s-rope"
             name=cfg.wandb_run_name or f"{model_args['n_layer']}L-{model_args['n_embd']}d-{arch}",# if config run name empty
-            tags=[model_args["norm"], model_args["mlp"], model_args["pos_emb"]],
+            tags=tags,
             config=run_config,
-            id=wandb_run_id,
             resume="allow",
         )
+        if wandb_run_id is not None:
+            wandb_init_kwargs["id"] = wandb_run_id
+        run = wandb.init(**wandb_init_kwargs)
         run.config.update(wandb_extra, allow_val_change=True) #added separately as wandb throws error if init config changes
         wandb_run_id = run.id
         # plot every metric against the optimizer step
@@ -450,10 +742,18 @@ def main(cfg):
         wandb.define_metric("eval/val_loss", step_metric="iter", summary="min")
 
     # ---------------------------------------------------------------- training loop
+    # looped transformer r sampler: identical seed on every DDP rank so all ranks use the same r;
+    # on resume, fast-forward iter_num draws so the r sequence continues identically across pauses
+    loop_rng = None
+    if looped:
+        loop_rng = np.random.default_rng(cfg.seed + 424242)
+        for _ in range(iter_num):
+            loop_rng.choice(r_train_list)
     t0 = time.time()
     local_iter_num = 0  # steps taken by this process; MFU is skipped for the first few
     running_mfu = -1.0
-    for epoch in range(start_epoch, cfg.max_epochs):
+    paused = False
+    for epoch in range(start_epoch, num_epochs):
         train_sampler.set_epoch(epoch)  # new shuffle each epoch, fixed by (seed, epoch)
         # batches = iter(train_loader)
         # steps of this epoch that are already done: non-zero only right after a mid-epoch resume.
@@ -474,15 +774,23 @@ def main(cfg):
             train_sampler.set_start(done_steps * grad_accum_steps * cfg.batch_size)
         batches = iter(train_loader)
         for _ in range(done_steps, steps_per_epoch):
-            # set the learning rate for this step
-            lr = get_lr(iter_num, cfg, warmup_iters, total_iters) if cfg.decay_lr else cfg.learning_rate
+            # set the learning rate for this step (each group scales its own base_lr by the same factor)
+            if cfg.decay_lr:
+                lr, lr_phase = get_lr_and_phase(iter_num, cfg, warmup_iters, total_iters)
+            else:
+                lr, lr_phase = cfg.learning_rate, "constant"
+            lr_mult = lr / cfg.learning_rate if cfg.learning_rate > 0 else 0.0
             for param_group in optimizer.param_groups:
-                param_group["lr"] = lr
+                base_lr = param_group.get("base_lr")
+                param_group["lr"] = lr if base_lr is None else base_lr * lr_mult
 
             
             loss_accum = torch.zeros((), device=device) # loss over all tokens in one opt step
             # MoE router stats over the step (all zero for dense models): aux_loss, lb_loss, z_loss, drop_frac
             aux_accum = {k: torch.zeros((), device=device) for k in ("aux_loss", "lb_loss", "z_loss", "drop_frac")}
+            load_accum = torch.zeros(n_moe_layers, model_args["n_expert"], device=device) if aux_free else None
+            # draw r ONCE per optimizer step (all micro-steps and all DDP ranks share this r)
+            r_step = int(loop_rng.choice(r_train_list)) if looped else None
             # forward and backward over grad_accum_steps micro-batches; gradients add up in .grad
             for micro_step in range(grad_accum_steps):
                 X, Y = next(batches)
@@ -497,12 +805,18 @@ def main(cfg):
                 # loss_accum += loss.detach()
                 # loss.backward()
                 with ctx:
-                    _, loss, aux = model(X, Y, return_aux=True)
+                    # _, loss, aux = model(X, Y, return_aux=True)
+                    if looped:
+                        _, loss, aux = model(X, Y, return_aux=True, loop_r=r_step, loop_bptt=cfg.loop_bptt)
+                    else:
+                        _, loss, aux = model(X, Y, return_aux=True)
                 # scale so the summed gradients equal the gradient of the mean loss over the full batch
                 loss = loss / grad_accum_steps
                 loss_accum += loss.detach()  # logged loss stays the plain cross-entropy, comparable to dense runs
                 for k in aux_accum:
                     aux_accum[k] += aux[k].detach() / grad_accum_steps
+                if aux_free:
+                    load_accum += aux["expert_load"].detach()
                 # the router's balancing losses are trained together with the LM loss
                 (loss + aux["aux_loss"] / grad_accum_steps).backward()
             if ddp:
@@ -515,6 +829,8 @@ def main(cfg):
             norm = torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm)
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)  # release gradient memory until the next backward
+            if aux_free:
+                global_load = update_expert_bias(raw_model, load_accum, cfg.moe_bias_update_rate, ddp=ddp)
 
             # timing and logging
             if device_type == "cuda":
@@ -526,7 +842,13 @@ def main(cfg):
                 lossf = loss_accum.item()
                 normf = norm.item()
                 if local_iter_num >= 5:  # skip the first steps (compilation, warm-up) when measuring MFU
-                    mfu = raw_model.estimate_mfu(cfg.batch_size * grad_accum_steps, dt)
+                    # mfu = raw_model.estimate_mfu(cfg.batch_size * grad_accum_steps, dt)
+                    mfu = (
+                        raw_model.estimate_mfu(
+                            cfg.batch_size * grad_accum_steps, dt, loop_r=r_step, loop_bptt=cfg.loop_bptt
+                        )
+                        if looped else raw_model.estimate_mfu(cfg.batch_size * grad_accum_steps, dt)
+                    )
                     running_mfu = mfu if running_mfu == -1.0 else 0.9 * running_mfu + 0.1 * mfu
                 tokens_per_sec = cfg.total_batch_size / dt
                 mfu_str = f"{running_mfu * 100:.2f}%" if running_mfu >= 0 else "n/a"
@@ -538,9 +860,18 @@ def main(cfg):
                     f" | lb {aux_accum['lb_loss'].item():.3f} | drop {aux_accum['drop_frac'].item() * 100:.1f}%"
                     if model_args["mlp"] == "moe" else ""
                 )
+                if aux_free:
+                    absmax = max(m.expert_bias.abs().max().item() for m in raw_model.modules() if isinstance(m, MoEMLP))
+                    load_ratio = (global_load.max(dim=-1).values / global_load.mean(dim=-1).clamp_min(1e-9)).max().item()
+                    moe_str += f" | bias {absmax:.3f} | load max/mean {load_ratio:.2f}"
+                loop_str = f" | r {r_step}" if looped else ""
+                # print(
+                #     f"epoch {epoch} | step {iter_num} | loss {lossf:.4f} | lr {lr:.4e} ({lr_phase}) | norm {normf:.4f} | "
+                #     f"dt {dt * 1000:.2f}ms | tok/s {tokens_per_sec:,.0f} | mfu {mfu_str}{moe_str}"
+                # )
                 print(
-                    f"epoch {epoch} | step {iter_num} | loss {lossf:.4f} | lr {lr:.4e} | norm {normf:.4f} | "
-                    f"dt {dt * 1000:.2f}ms | tok/s {tokens_per_sec:,.0f} | mfu {mfu_str}{moe_str}"
+                    f"epoch {epoch} | step {iter_num} | loss {lossf:.4f} | lr {lr:.4e} ({lr_phase}) | norm {normf:.4f} | "
+                    f"dt {dt * 1000:.2f}ms | tok/s {tokens_per_sec:,.0f} | mfu {mfu_str}{loop_str}{moe_str}"
                 )
                 if use_wandb:
                     metrics = {
@@ -549,14 +880,22 @@ def main(cfg):
                         "train/step_loss": lossf,
                         "train/perplexity": math.exp(lossf),
                         "train/lr": lr,
+                        "train/lr_phase": lr_phase,
                         "train/grad_norm": normf,  # measured before clipping
                         "train/grad_clipped": float(0.0 < cfg.grad_clip < normf),  # 1 when clipping kicked in
                         "train/tokens_seen": (iter_num + 1) * cfg.total_batch_size,
                         "train/tokens_per_sec": tokens_per_sec,
                         "train/step_time_ms": dt * 1000,
                     }
+                    if cfg.optimizer == "muon":
+                        metrics["train/muon_lr"] = cfg.muon_lr * lr_mult
+                    if looped:
+                        metrics["train/loop_r"] = r_step
                     if model_args["mlp"] == "moe":
                         metrics.update({f"train/{k}": v.item() for k, v in aux_accum.items()})
+                    if aux_free:
+                        metrics["train/expert_bias_absmax"] = absmax
+                        metrics["train/load_max_over_mean"] = load_ratio
                     if running_mfu >= 0:
                         metrics["train/mfu"] = running_mfu * 100  # as a percentage
                     if device_type == "cuda":
@@ -566,9 +905,20 @@ def main(cfg):
             iter_num += 1
             local_iter_num += 1
 
-            # evaluate, log and checkpoint every eval_interval steps and at the end of every epoch (rank 0 only)
+            # LAWA snapshot (prototype: step >= warmup and step % interval == 0, master only, fp32)
+            if cfg.lawa_interval > 0 and master_process and iter_num >= warmup_iters and iter_num % cfg.lawa_interval == 0:
+                snap_path = save_lawa_snapshot(raw_model, model_args, run_config, epoch, iter_num, out_dir, cfg.lawa_k)
+                print(f"saved LAWA snapshot {snap_path.name} (keeping newest {cfg.lawa_k})")
+                t0 = time.time()  # keep snapshot I/O out of the next step's timing
+
+            # evaluate, log and checkpoint every eval_interval steps, at epoch ends, at max_iters, at stop_at_step, and at WSD decay start (rank 0 only)
             end_of_epoch = iter_num == (epoch + 1) * steps_per_epoch #if we are at last step in epoch
-            if end_of_epoch or (cfg.eval_interval > 0 and iter_num % cfg.eval_interval == 0):
+            end_of_training = iter_num >= total_iters
+            pause_now = 0 < cfg.stop_at_step <= iter_num
+            save_stable_now = cfg.save_stable_ckpt and wsd_decay_step is not None and iter_num == wsd_decay_step
+            # if end_of_epoch or end_of_training or (cfg.eval_interval > 0 and iter_num % cfg.eval_interval == 0):
+            # if end_of_epoch or end_of_training or pause_now or (cfg.eval_interval > 0 and iter_num % cfg.eval_interval == 0):
+            if end_of_epoch or end_of_training or pause_now or save_stable_now or (cfg.eval_interval > 0 and iter_num % cfg.eval_interval == 0):
                 if master_process:
                     losses = estimate_loss(eval_model, eval_loaders, cfg.eval_iters, ctx, device) # evalmodel copies the reference of the model,as is the case with all python assignments
                     # is_best = losses["val"] < best_val_loss
@@ -576,12 +926,21 @@ def main(cfg):
                     #     best_val_loss, best_epoch, best_iter = losses["val"], epoch, iter_num
                     # checkpoint only every ckpt_interval steps (0: at every eval, the old behaviour): a ~6 GB
                     # MoE ckpt.pt every 100 steps would hit Drive's 750 GB/day upload cap
-                    save_now = end_of_epoch or cfg.ckpt_interval <= 0 or iter_num % cfg.ckpt_interval == 0
+                    # save_now = end_of_epoch or end_of_training or cfg.ckpt_interval <= 0 or iter_num % cfg.ckpt_interval == 0
+                    # save_now = end_of_epoch or end_of_training or pause_now or cfg.ckpt_interval <= 0 or iter_num % cfg.ckpt_interval == 0
+                    save_now = end_of_epoch or end_of_training or pause_now or save_stable_now or cfg.ckpt_interval <= 0 or iter_num % cfg.ckpt_interval == 0
                     # best only counts checkpointed evals, so best_val_loss always matches the weights in best.pt
                     is_best = save_now and losses["val"] < best_val_loss
                     if is_best:
                         best_val_loss, best_epoch, best_iter = losses["val"], epoch, iter_num
-                    label = f"epoch {epoch} done" if end_of_epoch else f"step {iter_num} eval"
+                    if pause_now and not end_of_training:
+                        label = f"step {iter_num} paused"
+                    elif end_of_training and not end_of_epoch:
+                        label = f"step {iter_num} done"
+                    elif end_of_epoch:
+                        label = f"epoch {epoch} done"
+                    else:
+                        label = f"step {iter_num} eval"
                     print(
                         f"{label}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f} "
                         f"(best {best_val_loss:.4f} at step {best_iter})"
@@ -625,15 +984,60 @@ def main(cfg):
                         save_checkpoint(best, best_path)
                     save_checkpoint(checkpoint, ckpt_path)
                     print(f"saved {ckpt_path.name}{' and ' + best_path.name if is_best else ''} to {out_dir}")
+                    if save_stable_now:
+                        stable_path = out_dir / f"ckpt_stable_{iter_num}.pt"
+                        if stable_path.exists():
+                            print(f"note: stable checkpoint {stable_path.name} already exists, skipping overwrite")
+                        else:
+                            save_checkpoint(checkpoint, stable_path)
+                            print(f"saved stable (pre-decay) checkpoint {stable_path.name}")
                     checkpoint = None
                 t0 = time.time()  # keep evaluation and checkpointing out of the next step's timing
+            # if end_of_training:
+            #     break
+            if end_of_training or pause_now:
+                if pause_now and not end_of_training:
+                    paused = True
+                break
+        # if iter_num >= total_iters:
+        if iter_num >= total_iters or paused:
+            break
 
     if master_process:
-        print(f"training finished: best val loss {best_val_loss:.4f} at step {best_iter} (epoch {best_epoch})")
+        if paused:
+            print(
+                f"paused at step {iter_num} of {total_iters}. "
+                f"To continue: init_from='resume' with stop_at_step=0 (or a later step)."
+            )
+        else:
+            print(f"training finished: best val loss {best_val_loss:.4f} at step {best_iter} (epoch {best_epoch})")
     if use_wandb:
         wandb.finish()
     cleanup_distributed(ddp)
 
 
+def parse_overrides(cfg, argv):
+    """--key=value command-line overrides, cast to the type of the field's default."""
+    for arg in argv:
+        if not arg.startswith("--") or "=" not in arg:
+            raise SystemExit(f"expected --key=value, got {arg!r}")
+        key, val = arg[2:].split("=", 1)
+        if not hasattr(cfg, key):
+            raise SystemExit(f"unknown setting {key!r}")
+        default = getattr(cfg, key)
+        if isinstance(default, bool):
+            low = val.lower()
+            if low in ("1", "true", "yes"):
+                val = True
+            elif low in ("0", "false", "no"):
+                val = False
+            else:
+                raise SystemExit(f"invalid boolean value for {key}: {val!r}")
+        elif isinstance(default, (int, float)):
+            val = type(default)(val)
+        cfg = dataclasses.replace(cfg, **{key: val})
+    return cfg
+
+
 if __name__ == "__main__":
-    main(TrainConfig())
+    main(parse_overrides(TrainConfig(), sys.argv[1:]))

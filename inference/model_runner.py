@@ -26,15 +26,19 @@ class BatchItem:
 
 
 class ModelRunner:
-    def __init__(self, model, num_blocks: int, block_size: int):
+    # def __init__(self, model, num_blocks: int, block_size: int):
+    def __init__(self, model, num_blocks: int, block_size: int, loop_r: int = 0):
         self.model = model.eval()
         cfg = model.config
         self.n_layer, self.n_head, self.n_embd = cfg.n_layer, cfg.n_head, cfg.n_embd
         self.head_size = cfg.n_embd // cfg.n_head
         self.block_size = block_size
+        self.loop_r = loop_r if loop_r > 0 else cfg.loop_r_infer
+        self.num_kv_layers = model.num_kv_layers(self.loop_r)
         param = next(model.parameters())
         self.device, self.dtype = param.device, param.dtype
-        shape = (self.n_layer, num_blocks, block_size, self.n_head, self.head_size)
+        # shape = (self.n_layer, num_blocks, block_size, self.n_head, self.head_size)
+        shape = (self.num_kv_layers, num_blocks, block_size, self.n_head, self.head_size)
         self.k_cache = torch.zeros(shape, dtype=self.dtype, device=self.device)
         self.v_cache = torch.zeros(shape, dtype=self.dtype, device=self.device)
 
@@ -85,22 +89,73 @@ class ModelRunner:
         else:  # RoPE: each token rotated by its own position
             rope = (m.rope_cos[positions].unsqueeze(1), m.rope_sin[positions].unsqueeze(1))  # (T, 1, hs)
 
-        for layer, block in enumerate(m.transformer.h):
+        v1 = None
+        # for layer, block in enumerate(m.transformer.h):
+        #     attn = block.attn
+        #     q, k, v = attn.c_attn(block.ln_1(x)).split(self.n_embd, dim=-1)
+        #     q, k, v = q.view(T, nh, hs), k.view(T, nh, hs), v.view(T, nh, hs)
+        #     if cfg.qk_norm:
+        #         q, k = attn.q_norm(q), attn.k_norm(k)
+        #     if cfg.value_residual:
+        #         if layer == 0:
+        #             v1 = v
+        #         else:
+        #             v = (attn.v_lambda * v + (1.0 - attn.v_lambda) * v1).type_as(v)
+        #     if rope is not None:
+        #         q, k = apply_rope(q, *rope), apply_rope(k, *rope)
+        #     write_kv(self.k_cache[layer], self.v_cache[layer], k, v, meta.slot_mapping)
+        #     y = paged_attention(q, self.k_cache[layer], self.v_cache[layer], meta)
+        #     x = x + attn.c_proj(y.reshape(T, self.n_embd))
+        #
+        #     h = block.ln_2(x).unsqueeze(0)  # the MLPs take (B, T, C); every token is independent
+        #     if getattr(block, "is_moe", False):
+        #         h, _ = block.mlp(h)  # eval mode: dropless routing, so batching never changes a token's output
+        #     else:
+        #         h = block.mlp(h)
+        #     x = x + h[0]
+        def run_block(block, unique_layer, kv_layer, x_in, v1_in):
             attn = block.attn
-            q, k, v = attn.c_attn(block.ln_1(x)).split(self.n_embd, dim=-1)
+            q, k, v = attn.c_attn(block.ln_1(x_in)).split(self.n_embd, dim=-1)
             q, k, v = q.view(T, nh, hs), k.view(T, nh, hs), v.view(T, nh, hs)
+            if cfg.qk_norm:
+                q, k = attn.q_norm(q), attn.k_norm(k)
+            if cfg.value_residual:
+                if unique_layer == 0:
+                    v1_in = v
+                else:
+                    v = (attn.v_lambda * v + (1.0 - attn.v_lambda) * v1_in).type_as(v)
             if rope is not None:
                 q, k = apply_rope(q, *rope), apply_rope(k, *rope)
-            write_kv(self.k_cache[layer], self.v_cache[layer], k, v, meta.slot_mapping)
-            y = paged_attention(q, self.k_cache[layer], self.v_cache[layer], meta)
-            x = x + attn.c_proj(y.reshape(T, self.n_embd))
+            write_kv(self.k_cache[kv_layer], self.v_cache[kv_layer], k, v, meta.slot_mapping)
+            y = paged_attention(q, self.k_cache[kv_layer], self.v_cache[kv_layer], meta)
+            x_out = x_in + attn.c_proj(y.reshape(T, self.n_embd))
 
-            h = block.ln_2(x).unsqueeze(0)  # the MLPs take (B, T, C); every token is independent
+            h_mlp = block.ln_2(x_out).unsqueeze(0)  # the MLPs take (B, T, C); every token is independent
             if getattr(block, "is_moe", False):
-                h, _ = block.mlp(h)  # eval mode: dropless routing, so batching never changes a token's output
+                h_mlp, _ = block.mlp(h_mlp)  # eval mode: dropless routing, so batching never changes a token's output
             else:
-                h = block.mlp(h)
-            x = x + h[0]
+                h_mlp = block.mlp(h_mlp)
+            return x_out + h_mlp[0], v1_in
+
+        if cfg.loop == "none":
+            for layer, block in enumerate(m.transformer.h):
+                x, v1 = run_block(block, layer, layer, x, v1)
+        else:
+            P, R = cfg.loop_prelude, cfg.loop_recur
+            r = self.loop_r
+            blocks = m.transformer.h
+            for p in range(P):
+                x, v1 = run_block(blocks[p], p, p, x, v1)
+            e = x
+            h = e
+            for i in range(r):
+                h = m.transformer.inj_norm(h + e)
+                for j in range(R):
+                    h, _ = run_block(blocks[P + j], P + j, P + i * R + j, h, v1)
+            for c_idx in range(P + R, cfg.n_layer):
+                kv_slot = P + r * R + (c_idx - P - R)
+                h, v1 = run_block(blocks[c_idx], c_idx, kv_slot, h, v1)
+            x = h
 
         idx = torch.tensor(logits_indices, dtype=torch.long, device=self.device)
         return m.lm_head(m.transformer.ln_f(x[idx])).float()

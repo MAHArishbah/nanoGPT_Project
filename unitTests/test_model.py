@@ -731,7 +731,8 @@ def test_defaults_off_are_bit_identical_to_baseline_and_load_old_checkpoints():
         legacy_args = asdict(m.config)
         for key in (
             "qk_norm", "value_residual", "moe_shared_experts", "moe_shared_hidden",
-            "moe_balance", "moe_router", "loop", "loop_prelude", "loop_recur", "loop_coda", "loop_r_infer",
+            "moe_balance", "moe_router", "moe_dense_layers", "moe_router_center", "moe_aux_sigmoid_p",
+            "loop", "loop_prelude", "loop_recur", "loop_coda", "loop_r_infer",
         ):
             del legacy_args[key]
         reloaded = GPT.from_checkpoint({"model": m.state_dict(), "model_args": legacy_args}).eval()
@@ -1313,3 +1314,292 @@ def test_loop_add_estimate_mfu_and_validation():
         GPT(GPTConfig(loop="add", n_layer=4, loop_prelude=2, loop_recur=0, loop_coda=2))
     with pytest.raises(ValueError, match="loop_r_infer"):
         GPT(GPTConfig(loop="add", n_layer=4, loop_prelude=1, loop_recur=2, loop_coda=1, loop_r_infer=0))
+
+
+# ---------------------------------------------------------------- Dense first MoE layers, logit centring & bias centring
+
+
+def test_moe_dense_layers_architecture_buffers_and_expert_load():
+    """moe_dense_layers=1 makes block 0 a dense SwiGLUMLP with default dense hidden size, keeps blocks 1..
+    as MoEMLP with n_layer-1 expert_bias buffers, and aligns expert_load row j to block j+1 in both
+    plain and looped models."""
+    from model import SwiGLUMLP
+
+    # 1. non-looped (n_layer=4, moe_dense_layers=1)
+    n_embd = 32
+    expected_hidden = 64 * math.ceil(8 * n_embd / 3 / 64)
+    cfg_plain = GPTConfig(
+        block_size=16, vocab_size=VOCAB, n_layer=4, n_head=2, n_embd=n_embd,
+        norm="rmsnorm", mlp="moe", pos_emb="rope", n_expert=4, n_expert_active=2,
+        moe_shared_experts=1, moe_balance="aux_free", moe_router="sigmoid",
+        moe_dense_layers=1, moe_router_center=True,
+    )
+    m_plain = GPT(cfg_plain)
+    assert isinstance(m_plain.transformer.h[0].mlp, SwiGLUMLP)
+    assert not m_plain.transformer.h[0].is_moe
+    assert m_plain.transformer.h[0].mlp.c_proj.weight.shape == (n_embd, expected_hidden)
+    for b in m_plain.transformer.h[1:]:
+        assert isinstance(b.mlp, MoEMLP) and b.is_moe
+    bias_keys = [k for k in m_plain.state_dict() if "expert_bias" in k]
+    assert len(bias_keys) == 3 and not any(".h.0." in k for k in bias_keys)
+
+    B, T = 2, 10
+    N, k = B * T, 2
+    idx = torch.randint(0, VOCAB, (B, T))
+    _, _, aux_plain = m_plain(idx, idx, return_aux=True)
+    assert aux_plain["expert_load"].shape == (3, 4)
+    for j in range(3):
+        assert aux_plain["expert_load"][j].sum().item() == pytest.approx(N * k)
+
+    # 2. looped (n_layer=5: prelude 2 / recur 2 / coda 1, moe_dense_layers=1 -> block 0 dense,
+    #    block 1 prelude MoE, blocks 2-3 recurrent MoE, block 4 coda MoE)
+    m_loop = tiny_looped_moe(
+        n_layer=5, loop_prelude=2, loop_recur=2, loop_coda=1,
+        moe_dense_layers=1, moe_router_center=True,
+    )
+    assert not m_loop.transformer.h[0].is_moe
+    assert all(b.is_moe for b in m_loop.transformer.h[1:])
+    assert len([k for k in m_loop.state_dict() if "expert_bias" in k]) == 4
+    r = 3
+    _, _, aux_loop = m_loop(idx, idx, return_aux=True, loop_r=r, loop_bptt=2)
+    load = aux_loop["expert_load"]
+    assert load.shape == (4, 4)
+    # row 0 = block 1 (prelude MoE, 1 call), rows 1-2 = blocks 2-3 (recurrent, r calls), row 3 = block 4 (coda, 1 call)
+    assert load[0].sum().item() == pytest.approx(N * k)
+    assert load[1].sum().item() == pytest.approx(r * N * k)
+    assert load[2].sum().item() == pytest.approx(r * N * k)
+    assert load[3].sum().item() == pytest.approx(N * k)
+
+
+def test_moe_dense_layers_and_router_center_validation():
+    """Invalid moe_dense_layers and moe_router_center combinations raise clear ValueErrors."""
+    base = dict(block_size=16, vocab_size=VOCAB, n_layer=4, n_head=2, n_embd=32,
+                norm="rmsnorm", mlp="moe", pos_emb="rope", moe_balance="aux_free", moe_router="sigmoid")
+    with pytest.raises(ValueError, match="moe_dense_layers"):
+        GPT(GPTConfig(**base, moe_dense_layers=4))
+    with pytest.raises(ValueError, match="moe_dense_layers"):
+        GPT(GPTConfig(**base, moe_dense_layers=-1))
+    with pytest.raises(ValueError, match="requires mlp='moe'"):
+        GPT(GPTConfig(block_size=16, vocab_size=VOCAB, n_layer=4, n_head=2, n_embd=32,
+                      mlp="swiglu", moe_dense_layers=1))
+    with pytest.raises(ValueError, match="loop_prelude"):
+        GPT(GPTConfig(**base, loop="add", loop_prelude=1, loop_recur=2, loop_coda=1, moe_dense_layers=2))
+    with pytest.raises(ValueError, match="moe_router_center"):
+        GPT(GPTConfig(block_size=16, vocab_size=VOCAB, n_layer=4, n_head=2, n_embd=32,
+                      mlp="moe", moe_balance="aux_free", moe_router="softmax", moe_router_center=True))
+    with pytest.raises(ValueError, match="moe_aux_sigmoid_p"):
+        GPT(GPTConfig(block_size=16, vocab_size=VOCAB, n_layer=4, n_head=2, n_embd=32,
+                      mlp="moe", moe_balance="aux_free", moe_router="softmax", moe_aux_sigmoid_p=True))
+    with pytest.raises(ValueError, match="moe_aux_sigmoid_p"):
+        GPT(GPTConfig(block_size=16, vocab_size=VOCAB, n_layer=4, n_head=2, n_embd=32,
+                      mlp="swiglu", moe_aux_sigmoid_p=True))
+
+
+def test_moe_aux_sigmoid_p_lb_loss_and_router_gradient():
+    """With moe_aux_sigmoid_p=True, lb_loss equals E * sum(f * P) using normalised sigmoid scores
+    P = mean(s / (sum(s) + 1e-9)), differs from moe_aux_sigmoid_p=False (softmax P), and with
+    moe_aux_loss_coef=1e-3 produces non-zero gradients on every MoE router weight from aux_loss alone."""
+    torch.manual_seed(23)
+    kw = dict(
+        n_embd=16, mlp="moe", n_expert=6, n_expert_active=2,
+        moe_shared_experts=1, moe_balance="aux_free", moe_router="sigmoid",
+        moe_router_center=True, capacity_factor=100.0,
+    )
+    mlp_sig = MoEMLP(GPTConfig(**kw, moe_aux_sigmoid_p=True)).train()
+    mlp_sm = MoEMLP(GPTConfig(**kw, moe_aux_sigmoid_p=False)).train()
+    mlp_sm.load_state_dict(mlp_sig.state_dict())
+    with torch.no_grad():
+        torch.nn.init.normal_(mlp_sig.router.weight, std=0.8)
+        mlp_sm.router.weight.copy_(mlp_sig.router.weight)
+        bias = torch.tensor([0.2, -0.15, 0.05, -0.1, 0.1, -0.1])
+        mlp_sig.expert_bias.copy_(bias)
+        mlp_sm.expert_bias.copy_(bias)
+
+    x = torch.randn(2, 8, 16)
+    _, (lb_sig, _, _, load_sig) = mlp_sig(x)
+    _, (lb_sm, _, _, load_sm) = mlp_sm(x)
+    assert torch.equal(load_sig, load_sm)
+
+    # hand-compute expected lb_loss for both modes
+    xf = x.reshape(-1, 16)
+    z = F.linear(xf.float(), mlp_sig.router.weight.float())
+    z = z - z.mean(dim=-1, keepdim=True)
+    s = torch.sigmoid(z)
+    f = load_sig / (xf.size(0) * 2)
+    P_sig = (s / (s.sum(dim=-1, keepdim=True) + 1e-9)).mean(dim=0)
+    P_sm = z.softmax(dim=-1).mean(dim=0)
+    expected_sig = 6 * (f * P_sig).sum()
+    expected_sm = 6 * (f * P_sm).sum()
+
+    torch.testing.assert_close(lb_sig, expected_sig, atol=1e-6, rtol=1e-6)
+    torch.testing.assert_close(lb_sm, expected_sm, atol=1e-6, rtol=1e-6)
+    assert abs(lb_sig.item() - lb_sm.item()) > 1e-4
+
+    # full model with moe_aux_loss_coef=1e-3, moe_z_loss_coef=0.0: aux_loss alone gives router grads
+    cfg = GPTConfig(
+        block_size=16, vocab_size=VOCAB, n_layer=4, n_head=2, n_embd=32,
+        dropout=0.0, norm="rmsnorm", mlp="moe", pos_emb="rope",
+        n_expert=4, n_expert_active=2, moe_shared_experts=1,
+        moe_balance="aux_free", moe_router="sigmoid",
+        moe_dense_layers=1, moe_router_center=True, moe_aux_sigmoid_p=True,
+        moe_aux_loss_coef=1e-3, moe_z_loss_coef=0.0,
+    )
+    model = GPT(cfg).train()
+    idx = torch.randint(0, VOCAB, (2, 16))
+    _, _, aux = model(idx, idx, return_aux=True)
+    assert aux["aux_loss"].requires_grad and aux["aux_loss"].item() > 0.0
+    aux["aux_loss"].backward()
+    for i, b in enumerate(model.transformer.h):
+        if b.is_moe:
+            assert b.mlp.router.weight.grad is not None
+            assert b.mlp.router.weight.grad.abs().sum().item() > 0.0, f"block {i} router grad is zero"
+
+
+def test_moe_router_center_is_invariant_to_per_token_constant_logit_shift():
+    """With moe_router_center=True, adding any per-token constant to all router logits leaves
+    selection (top_i), mixing weights (top_w), and output y identical."""
+    torch.manual_seed(9)
+    cfg = GPTConfig(
+        n_embd=16, mlp="moe", n_expert=6, n_expert_active=2,
+        moe_shared_experts=1, moe_balance="aux_free", moe_router="sigmoid",
+        moe_router_center=True, capacity_factor=100.0,
+    )
+    mlp = MoEMLP(cfg).eval()
+    with torch.no_grad():
+        torch.nn.init.normal_(mlp.router.weight, std=0.5)
+        torch.nn.init.normal_(mlp.c_fc.weight, std=0.2)
+        torch.nn.init.normal_(mlp.c_proj.weight, std=0.2)
+        mlp.expert_bias.copy_(torch.tensor([0.1, -0.2, 0.05, -0.05, 0.15, -0.05]))
+
+    x = torch.randn(2, 6, 16)
+    with torch.no_grad():
+        y_base, (_, _, _, load_base) = mlp(x)
+
+    # shift every router row by the same vector u (adds x @ u identically to all E logits of each token)
+    u = torch.randn(16) * 2.5
+    with torch.no_grad():
+        mlp.router.weight.add_(u.unsqueeze(0))
+        y_shifted, (_, _, _, load_shifted) = mlp(x)
+
+    assert torch.equal(load_base, load_shifted)
+    torch.testing.assert_close(y_base, y_shifted, atol=1e-5, rtol=1e-5)
+
+
+def test_update_expert_bias_with_dense_layer0_and_bias_centering():
+    """With dense block 0, skewed row 0 only updates block 1; moe_bias_center keeps each layer's bias
+    mean at 0 while giving identical topk(scores + bias) picks."""
+    import train
+
+    model = tiny_looped_moe(
+        n_layer=4, loop_prelude=1, loop_recur=2, loop_coda=1,
+        moe_dense_layers=1, moe_router_center=True,
+    )
+    # 3 MoE blocks: blocks 1, 2, 3. Skew ONLY row 0 (block 1); rows 1 & 2 are perfectly balanced.
+    loads = torch.tensor([
+        [100.0, 20.0, 20.0, 20.0],
+        [40.0, 40.0, 40.0, 40.0],
+        [40.0, 40.0, 40.0, 40.0],
+    ])
+    train.update_expert_bias(model, loads, rate=0.003, ddp=False, center=False)
+    assert model.transformer.h[1].mlp.expert_bias.abs().sum() > 0
+    assert torch.equal(model.transformer.h[2].mlp.expert_bias, torch.zeros(4))
+    assert torch.equal(model.transformer.h[3].mlp.expert_bias, torch.zeros(4))
+
+    # compare centered vs uncentered update: bias mean == 0 and topk picks are identical
+    m_un = tiny_looped_moe(n_layer=4, loop_prelude=1, loop_recur=2, loop_coda=1, moe_dense_layers=1)
+    m_ce = tiny_looped_moe(n_layer=4, loop_prelude=1, loop_recur=2, loop_coda=1, moe_dense_layers=1)
+    m_ce.load_state_dict(m_un.state_dict())
+    rng_loads = torch.tensor([
+        [90.0, 10.0, 10.0, 10.0],
+        [10.0, 80.0, 20.0, 10.0],
+        [60.0, 50.0, 5.0, 5.0],
+    ])
+    for _ in range(5):
+        train.update_expert_bias(m_un, rng_loads, rate=0.003, ddp=False, center=False)
+        train.update_expert_bias(m_ce, rng_loads, rate=0.003, ddp=False, center=True)
+
+    scores = torch.sigmoid(torch.randn(32, 4))
+    for i in (1, 2, 3):
+        b_un = m_un.transformer.h[i].mlp.expert_bias
+        b_ce = m_ce.transformer.h[i].mlp.expert_bias
+        assert abs(b_ce.mean().item()) < 1e-6
+        assert torch.equal((scores + b_un).topk(2, dim=-1).indices, (scores + b_ce).topk(2, dim=-1).indices)
+
+
+def test_drop_per_block_matches_hand_count_and_averages_to_drop_frac():
+    """aux['drop_per_block'] has n_moe_blocks entries, matches a hand count of choice-major capacity
+    drops per MoE block, and averages to aux['drop_frac'] when loop='none'."""
+    torch.manual_seed(17)
+    # 1. loop='none', moe_dense_layers=1 -> 3 MoE blocks (blocks 1, 2, 3), tight capacity_factor=0.5
+    cfg_plain = GPTConfig(
+        block_size=16, vocab_size=VOCAB, n_layer=4, n_head=2, n_embd=32,
+        dropout=0.0, norm="rmsnorm", mlp="moe", pos_emb="rope",
+        n_expert=4, n_expert_active=2, moe_shared_experts=1,
+        capacity_factor=0.5, moe_balance="aux_free", moe_router="sigmoid",
+        moe_dense_layers=1, moe_router_center=True,
+    )
+    m_plain = GPT(cfg_plain).train()
+    # skew block 1's bias so it drops heavily while blocks 2 & 3 drop differently
+    with torch.no_grad():
+        m_plain.transformer.h[1].mlp.expert_bias.copy_(torch.tensor([5.0, -2.0, -2.0, -1.0]))
+        m_plain.transformer.h[2].mlp.expert_bias.copy_(torch.tensor([0.0, 0.0, 0.0, 0.0]))
+        m_plain.transformer.h[3].mlp.expert_bias.copy_(torch.tensor([0.0, 3.0, -1.5, -1.5]))
+
+    # capture MoE inputs via pre-hooks to compute exact hand-counted drop_frac per block
+    hand_drops = {}
+    handles = []
+
+    def _make_hook(b_idx, mlp):
+        def _hook(_mod, args):
+            x = args[0]
+            B, T, C = x.shape
+            N, E, k = B * T, mlp.n_expert, mlp.top_k
+            z = F.linear(x.reshape(N, C).float(), mlp.router.weight.float())
+            z = z - z.mean(dim=-1, keepdim=True)
+            s = torch.sigmoid(z)
+            _, top_i = (s + mlp.expert_bias.float()).topk(k, dim=-1)
+            cap = min(N, math.ceil(mlp.capacity_factor * N * k / E))
+            onehot = F.one_hot(top_i.t().reshape(-1), E)
+            pos = (onehot.cumsum(dim=0) * onehot).sum(dim=-1) - 1
+            pos = pos.view(k, N).t()
+            df = (pos >= cap).float().mean().item()
+            hand_drops.setdefault(b_idx, []).append(df)
+        return _hook
+
+    for i, b in enumerate(m_plain.transformer.h):
+        if b.is_moe:
+            handles.append(b.mlp.register_forward_pre_hook(_make_hook(i, b.mlp)))
+    idx = torch.randint(0, VOCAB, (2, 16))
+    try:
+        _, _, aux = m_plain(idx, idx, return_aux=True)
+    finally:
+        for h in handles:
+            h.remove()
+
+    dpb = aux["drop_per_block"]
+    assert dpb.shape == (3,)
+    expected = torch.tensor([hand_drops[i][0] for i in (1, 2, 3)])
+    torch.testing.assert_close(dpb, expected, atol=1e-6, rtol=1e-6)
+    # when every block is called once (loop='none'), drop_per_block.mean() == drop_frac
+    torch.testing.assert_close(dpb.mean(), aux["drop_frac"], atol=1e-6, rtol=1e-6)
+
+    # 2. loop='add' (n_layer=5, prelude 2 / recur 2 / coda 1, moe_dense_layers=1 -> 4 MoE blocks)
+    m_loop = tiny_looped_moe(
+        n_layer=5, loop_prelude=2, loop_recur=2, loop_coda=1,
+        moe_dense_layers=1, moe_router_center=True, capacity_factor=0.5,
+    ).train()
+    hand_drops.clear()
+    handles = []
+    for i, b in enumerate(m_loop.transformer.h):
+        if b.is_moe:
+            handles.append(b.mlp.register_forward_pre_hook(_make_hook(i, b.mlp)))
+    try:
+        _, _, aux_l = m_loop(idx, idx, return_aux=True, loop_r=3, loop_bptt=2)
+    finally:
+        for h in handles:
+            h.remove()
+
+    dpb_l = aux_l["drop_per_block"]
+    assert dpb_l.shape == (4,)
+    expected_l = torch.tensor([sum(hand_drops[i]) / len(hand_drops[i]) for i in (1, 2, 3, 4)])
+    torch.testing.assert_close(dpb_l, expected_l, atol=1e-6, rtol=1e-6)

@@ -196,7 +196,8 @@ def _muon_fused_spec(name: str, param: torch.Tensor, model) -> tuple[int, int]:
         return 2, -2
     if name.endswith(".mlp.c_fc.weight") and param.ndim == 2:
         cfg = getattr(model, "config", None)
-        if getattr(cfg, "mlp", None) == "swiglu":
+        # if getattr(cfg, "mlp", None) == "swiglu":
+        if getattr(cfg, "mlp", None) in ("swiglu", "moe"):
             return 2, -2
     return 1, -2
 

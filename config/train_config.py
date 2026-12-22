@@ -37,7 +37,10 @@ class TrainConfig:
     # wandb_run_name: str = "12L-1024d-moe16x2+1s-af-muon-wsd-9B"  # Run 5
     # wandb_run_name: str = "12L-1024d-moe16x2+1s-af-muon-wsd-15B"  # Run 5: 15B tokens (all 20 shards, ~28.6k steps)
     # wandb_run_name: str = "12L-1024d-moe16x2+1s-afsig-muon-wsd-15B"  # Run 5: 15B tokens (all 20 shards, ~28.6k steps)
-    wandb_run_name: str = "14L-1024d-loop3x8x3-moe16x2+1s-afsig-muon-wsd-15B"  # Run 5: 15B tokens (all 20 shards, ~28.6k steps)
+    # wandb_run_name: str = "14L-1024d-loop3x8x3-moe16x2+1s-afsig-muon-wsd-15B"  # Run 5: 15B tokens (all 20 shards, ~28.6k steps)
+    # wandb_run_name: str = "14L-1024d-loop3x8x3-d1-moe16x2+1s-afsigc-muon-wsd-15B"  # Run 5 restart: dense L0 + centered sigmoid + gamma 0.003
+    # wandb_run_name: str = "14L-1024d-loop3x8x3-d1-moe16x2+1s-afsigc-aux1e-3-muon-wsd-15B"  # Run 5 restart: dense L0 + centered sigmoid + backup aux 1e-3 + gamma 0.003
+    wandb_run_name: str = "14L-1024d-loop3x8x3-d1-moe16x2+1s-aux1e-2-z1e-3-muon-b085-lr015-wsd-15B"  # Run 5 final: Run 4 softmax+aux+z + Muon b0.85/lr0.015
     wandb_fresh_run: bool = False  # on resume, start a NEW W&B run instead of continuing the checkpoint's
 
 
@@ -82,16 +85,36 @@ class TrainConfig:
     capacity_factor: float = 1.25  # training-time expert capacity; evaluation never drops tokens
     # moe_balance: str = "aux_loss"  # 'aux_loss' (Switch load-balancing loss) or 'aux_free'
                                      # (DeepSeek-V3: per-expert selection bias, updated every optimizer step)
-    moe_balance: str = "aux_free"  # Run 5: DeepSeek-V3 auxiliary-loss-free load balancing
+    # moe_balance: str = "aux_free"  # Run 5: DeepSeek-V3 auxiliary-loss-free load balancing
+    moe_balance: str = "aux_loss"  # Run 5 final: Run 4 Switch load-balancing loss
     # moe_router: str = "softmax"  # router scores: 'softmax' (current) or 'sigmoid' (DeepSeek-V3 / my stack_exp.py prototype)
-    moe_router: str = "sigmoid"  # Run 5: DeepSeek-V3 / stack_exp.py sigmoid router
+    # moe_router: str = "sigmoid"  # Run 5: DeepSeek-V3 / stack_exp.py sigmoid router
+    moe_router: str = "softmax"  # Run 5 final: Run 4 softmax router
+    # moe_dense_layers: int = 0  # the first k blocks use a dense SwiGLU MLP instead of MoE
+                                 # (DeepSeek-V3 first_k_dense; stack_exp.py prototype: layer 0 dense)
+    moe_dense_layers: int = 1  # Run 5 restart: layer 0 dense SwiGLU (as in prototype & DeepSeek-V3)
+    # moe_router_center: bool = False  # sigmoid router only: subtract each token's mean logit (over experts) before the sigmoid
+    # moe_router_center: bool = True  # Run 5 restart: per-token logit centring holds mean s near 0.5
+    moe_router_center: bool = False  # Run 5 final: off for softmax router (centring is sigmoid-only)
+    # moe_aux_sigmoid_p: bool = False  # sigmoid router only: lb_loss uses normalised sigmoid scores s / sum(s) for P_e (DeepSeek-V3), not softmax
+    # moe_aux_sigmoid_p: bool = True  # Run 5 restart: DeepSeek-V3 normalised sigmoid scores for lb_loss
+    moe_aux_sigmoid_p: bool = False  # Run 5 final: off for softmax router
     # moe_bias_update_rate: float = 0.001  # gamma: per-step bias change for aux_free balancing
-    moe_bias_update_rate: float = 0.01  # Run 5: gamma: per-step bias change (stack_exp.py prototype default)
+    # moe_bias_update_rate: float = 0.01  # Run 5: gamma: per-step bias change (stack_exp.py prototype default)
+    moe_bias_update_rate: float = 0.003  # Run 5 restart: finer gamma matched to centred score margins
+    # moe_bias_center: bool = False  # after each aux-free bias update, subtract each layer's bias mean (top-k unchanged; readable logs)
+    # moe_bias_center: bool = True  # Run 5 restart: keep logged expert_bias centred around 0
+    moe_bias_center: bool = False  # Run 5 final: off in aux_loss mode
+    router_diag: bool = True  # router health table at every eval (MoE only)
+    router_diag_seqs: int = 8  # sequences of the fixed val batch it uses
     # moe_aux_loss_coef: float = 0.01  # load-balancing loss weight
     # moe_aux_loss_coef: float = 1e-4  # Run 5: tiny safety-net balancing loss alongside aux_free (DeepSeek-V3)
-    moe_aux_loss_coef: float = 0.0  # Run 5: no aux loss (matches stack_exp.py prototype)
+    # moe_aux_loss_coef: float = 0.0  # Run 5: no aux loss (matches stack_exp.py prototype)
+    # moe_aux_loss_coef: float = 1e-3  # Run 5 restart: light backup balance loss (Wang et al. 2024 baseline value)
+    moe_aux_loss_coef: float = 0.01  # Run 5 final: Run 4 Switch load-balancing loss weight
     # moe_z_loss_coef: float = 0.001  # router z-loss weight
-    moe_z_loss_coef: float = 0.0  # Run 5: no z-loss (matches stack_exp.py prototype)
+    # moe_z_loss_coef: float = 0.0  # Run 5: no z-loss (matches stack_exp.py prototype)
+    moe_z_loss_coef: float = 0.001  # Run 5 final: Run 4 router z-loss weight
     # looped transformer (additive re-injection, run6_ablation.py --loop add)
     # loop: str = "none"  # 'none' or 'add' (looped transformer, additive re-injection; run6_ablation.py --loop add)
     loop: str = "add"  # Run 5: looped transformer with additive re-injection
@@ -111,8 +134,10 @@ class TrainConfig:
     optimizer: str = "muon"  # Run 5: Muon on block >=2D weights + AdamW on the rest
     # learning_rate: float = 6e-4  # max learning rate, GPT-3 paper value for the 124M model
     learning_rate: float = 4e-4  # Run 4: ~200M active params, between GPT-3's 125M (6e-4) and 350M (3e-4)
-    muon_lr: float = 0.02  # Muon base learning rate for block matrices (scaled by the same schedule multiplier as learning_rate)
-    muon_momentum: float = 0.95  # Muon Nesterov momentum
+    # muon_lr: float = 0.02  # Muon base learning rate for block matrices (scaled by the same schedule multiplier as learning_rate)
+    muon_lr: float = 0.015  # Run 5 final: winning Muon lr from 3-seed ablation
+    # muon_momentum: float = 0.95  # Muon Nesterov momentum
+    muon_momentum: float = 0.85  # Run 5 final: winning Muon momentum from 3-seed ablation (-0.085 val vs 0.95)
     muon_weight_decay: float = 0.01  # decoupled weight decay on Muon parameters (prevents norm growth on long runs)
     muon_ns_steps: int = 5  # Newton-Schulz orthogonalisation steps
     max_epochs: int = 1 # one epoch is one full pass over the training split

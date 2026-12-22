@@ -423,3 +423,49 @@ def test_engine_parity_looped_moe_prefill_decode_prefix_cache_and_kv_sizing():
         assert o.output_ids == reference(model, pr, GREEDY.max_tokens)
     # verify prefix caching actually hit on the shared-prefix requests
     assert all(o.num_cached_tokens == 8 for o in rest_outs[:3])
+
+
+@pytest.mark.parametrize("looped", [False, True], ids=["plain", "looped"])
+def test_engine_parity_moe_dense_layer0_and_router_center(looped):
+    """ModelRunner logits and LLMEngine greedy generation match GPT.forward / GPT.generate
+    with moe_dense_layers=1 + moe_router_center=True, both non-looped and looped."""
+    from inference.model_runner import BatchItem, ModelRunner
+
+    torch.manual_seed(0)
+    extra = (
+        dict(n_layer=5, loop="add", loop_prelude=2, loop_recur=2, loop_coda=1, loop_r_infer=2)
+        if looped else dict(n_layer=4, loop="none")
+    )
+    model = GPT(GPTConfig(
+        block_size=CTX, vocab_size=VOCAB, n_head=2, n_embd=32,
+        **ARCHS["moe"], moe_shared_experts=1, moe_balance="aux_free", moe_router="sigmoid",
+        moe_dense_layers=1, moe_router_center=True, qk_norm=True, value_residual=True,
+        **extra,
+    )).eval()
+    with torch.no_grad():
+        for name, p in model.named_parameters():
+            if name.endswith(("wte.weight", "wpe.weight")):
+                p.normal_(std=0.5)
+            elif p.ndim >= 2:
+                p.normal_(std=1.5 / (p.shape[-1] ** 0.5))
+    _init_non_trivial_attn_extras(model)
+    with torch.no_grad():
+        if looped:
+            model.transformer.inj_norm.weight.normal_(mean=1.0, std=0.2)
+        for i, b in enumerate(model.transformer.h):
+            if b.is_moe:
+                b.mlp.expert_bias.copy_(torch.tensor([0.2, -0.15, 0.1, -0.15]) * i)
+
+    ps = prompts(6)
+    p = ps[2]
+    n_blocks = (len(p) + 3) // 4
+    runner = ModelRunner(model, num_blocks=16, block_size=4)
+    runner_logits = runner.forward([BatchItem(p, 0, list(range(n_blocks)))], list(range(len(p))))
+    with torch.no_grad():
+        idx = torch.tensor([p])
+        ref_logits, _ = model(idx, targets=idx)
+    torch.testing.assert_close(runner_logits, ref_logits[0].float(), atol=1e-4, rtol=1e-4)
+
+    engine = LLMEngine(model, EngineConfig(block_size=4, max_num_batched_tokens=7, enable_prefix_caching=True))
+    for pr, o in zip(ps, engine.generate(ps, GREEDY)):
+        assert o.output_ids == reference(model, pr, GREEDY.max_tokens)

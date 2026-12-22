@@ -1,7 +1,7 @@
 # nanogpt_project
 
-A GPT-2 (124M) language model trained from scratch in PyTorch, with a resumable training script, HellaSwag evaluation and sampling. The model can switch between GPT-2-style blocks and LLaMA-style blocks (RMSNorm, SwiGLU, RoPE), and between a dense MLP and a mixture of experts. Run 4 scales it up to a 498M-parameter MoE (201M active per token) trained on 9B tokens, reaching val loss 2.830 and HellaSwag 35.8%. Run 5, a looped MoE (655.6M parameters, 231.7M active) on 15B tokens, is training now; its design came from the small ablations in `experiments/`.
-Built following Andrej Karpathy's [nanoGPT](https://github.com/karpathy/nanoGPT) and his [build-nanogpt](https://github.com/karpathy/build-nanogpt) GPT-2 (124M) reproduction, then extended with LLaMA-style blocks, resumable mid-epoch checkpoints,kv-cache and the data-repetition experiment below.
+A GPT-2 (124M) language model trained from scratch in PyTorch, with a resumable training script, HellaSwag evaluation and sampling. The model can switch between GPT-2-style blocks and LLaMA-style blocks (RMSNorm, SwiGLU, RoPE), and between a dense MLP and a mixture of experts. Run 4 scales it up to a 498M-parameter MoE (201M active per token) trained on 9B tokens, reaching val loss 2.830 and HellaSwag 35.8%. Run 5, a looped MoE (625.1M parameters, 231.5M active) on 15B tokens, is training now. Its design came from the small ablations in `experiments/`, and it is on its third launch: the first two failed on expert load balancing.
+Built following Andrej Karpathy's [nanoGPT](https://github.com/karpathy/nanoGPT) and his [build-nanogpt](https://github.com/karpathy/build-nanogpt) GPT-2 (124M) reproduction, then extended with LLaMA-style blocks, resumable mid-epoch checkpoints, KV-cache and the data-repetition experiment below.
 
 
 ## Experiment: what helps a 124M model at a fixed compute budget?
@@ -110,7 +110,7 @@ Three runs with the same compute (14,190 optimizer steps × 524,288 tokens = **7
 | `max_epochs` | 3 | 3 | 1 |
 | training data | `train.bin` (2.48B tokens) | `train.bin` | `train_1ep.bin` (7.44B tokens) |
 
-1. **Data:** `python prepare_fineweb.py`. `TOKENS_PER_PARAM = 20` gives the 2.48B-token file, and `60` gives the 7.44B-token file. `dataset.py` currently reads `train_1ep.bin`, so change the file name there to rerun Runs 1–2.
+1. **Data:** `python prepare_fineweb.py`. `TOKENS_PER_PARAM = 20` gives the 2.48B-token file, and `60` gives the 7.44B-token file. Set `train_files` in `config/train_config.py` (or `--train_files=train.bin` / `train_1ep.bin`) to select the file.
 2. **Train:** `python -u train.py`, with a new `out_dir` and `wandb_run_name` per run.
 3. **Evaluate:** `python hellaswag.py --ckpt <out_dir>/best.pt`. Probe generations come from `Test_files/prompts.py`.
 
@@ -233,7 +233,7 @@ Redraw with `python plot_scaling_law.py` (fetches the curves from W&B) or `pytho
 
 ## Run 5: a looped MoE on 15B tokens *(training now)*
 
-Run 5 keeps Run 4's data, width and MoE backbone, and changes the block stack, the router and the optimizer. Every change was first tested in the small ablations below. It started on 2026-12-21 and runs over several Colab sessions; results will be added when it finishes.
+Run 5 keeps Run 4's data, width, MoE backbone and load balancing, and changes the block stack, the expert layout and the optimizer. Every change was first tested in the small ablations below. The current launch (W&B run `dvvwhhaj`) started on 2026-12-22 and runs over several Colab sessions; results will be added when it finishes. Two earlier launches, with auxiliary-loss-free balancing, were stopped when routing collapsed: see [Two failed launches](#two-failed-launches-auxiliary-loss-free-balancing).
 
 ### What changed vs Run 4
 
@@ -241,13 +241,13 @@ Run 5 keeps Run 4's data, width and MoE backbone, and changes the block stack, t
 |---|---|---|
 | unique blocks | 12 | **14** |
 | depth per token | 12 | **looped: 3 prelude + 8 recurrent × r + 3 coda.** Training draws r ∈ {1, 2, 3, 4} per step (14–38 block passes); eval and inference use r = 2 (22) |
-| MLP | MoE: 8 experts (hidden 1,344), top-2 | **MoE: 16 routed experts (hidden 704), top-2, + 1 shared expert (hidden 1,408)** |
-| router | softmax, load-balancing loss 0.01 + z-loss 0.001 | **sigmoid scores, auxiliary-loss-free bias balancing (γ = 0.01), no auxiliary losses** |
+| MLP | MoE in every block: 8 experts (hidden 1,344), top-2 | **block 0: dense SwiGLU (hidden 2,752); blocks 1–13: MoE with 16 routed experts (hidden 704), top-2, + 1 shared expert (hidden 1,408)** |
+| router | softmax, load-balancing loss 0.01 + z-loss 0.001, no weight decay | softmax, load-balancing loss 0.01 + z-loss 0.001 (unchanged), **weight decay 0.1 on the router** |
 | attention | standard | **QK-Norm, value residual** |
-| optimizer | AdamW | **Muon** on block matrices, AdamW on the rest |
-| LR schedule | cosine 4e-4 → 4e-5, 430 warmup steps | **WSD:** 715 warmup steps, constant 4e-4, linear decay to 0 from step 22,888 |
+| optimizer | AdamW | **Muon** (momentum 0.85, lr 0.015) on block matrices, AdamW (lr 4e-4) on the rest |
+| LR schedule | cosine 4e-4 → 4e-5, 430 warmup steps | **WSD:** 715 warmup steps, constant LR, linear decay to 0 from step 22,888 |
 | weight averaging | none | **LAWA** snapshots (fp32, every 950 steps, newest 5 kept) |
-| parameters, total / active | 498.4M / 201.1M | **655.6M / 231.7M** |
+| parameters, total / active | 498.4M / 201.1M | **625.1M / 231.5M** |
 | tokens | 9.03B (12 shards) | **15.0B** (all 20 shards, 28,610 steps) |
 
 Context, batch (524,288 tokens per step, micro-batch 32), seed and the val set are unchanged, so val losses stay comparable with Runs 1–4.
@@ -256,7 +256,7 @@ Context, batch (524,288 tokens per step, micro-batch 32), seed and the val set a
 
 ### The ablations behind it
 
-Both ablations train a small character-level model on Shakespeare on a CPU (192 wide, 4 blocks unless stated, 300 steps, 2–6M parameters), 3 seeds per arm, and compare final val loss with paired t-tests on the same seeds. The code and every result file are in `experiments/`.
+The first two ablations train a small character-level model on Shakespeare on a CPU (192 wide, 4 blocks unless stated, 300 steps, 2–6M parameters), 3 seeds per arm, and compare final val loss with paired t-tests on the same seeds. The later router and optimizer tests are [further down](#two-failed-launches-auxiliary-loss-free-balancing). The code and every result file are in `experiments/`.
 
 **1. The stack** (`experiments/stack_ablation/`): which changes help together?
 
@@ -294,22 +294,52 @@ What this decided:
 
 Caveat: these are 2–6M-parameter character models on 300 steps. They rank the options; they don't predict Run 5's gains.
 
-### The router: softmax collapsed, sigmoid held
+### Two failed launches: auxiliary-loss-free balancing
 
-Run 5's first launch used the aux-loss-free bias with a **softmax** router (γ = 0.001). Balance failed as warmup reached the peak LR (steps ~600–770): the busiest expert's load rose to nearly 8× the mean (8 = every token in a layer sending one of its two picks to the same expert), and the bias grew linearly without ever catching up. That run was stopped and restarted from scratch.
+The stack ablation's MoE used DeepSeek-V3's **auxiliary-loss-free** balancing: no balancing loss; instead a per-expert bias is added to the router scores for the top-k selection only, and nudged by ±γ every optimizer step toward the mean load. Run 5 tried it twice at full scale. Both times balance failed around steps 400–770, as warmup approached the peak LR, and the run was stopped and restarted from scratch.
 
-The restart uses the router from the stack ablation, which never collapsed: **sigmoid** scores, the bias only in the top-k selection, mixing weights = the selected sigmoid scores renormalised, and γ = 0.01. Both routers were stress-tested at peak LR from step 1, the harshest condition: softmax on the first 12-block Run 5 model, sigmoid on the final looped model (100 steps):
+| launch | model | balancing | what happened |
+|---|---|---|---|
+| 1 (2026-12-19) | 12 blocks, no loop, MoE in every block (569.3M / 206.0M) | softmax router, aux-free bias γ = 0.001, aux loss 1e-4 | From step ~600 the busiest expert's load rose from 5.4× to 8.0× the mean (8 = every token in a layer sending one of its two picks to the same expert); dropped tokens 3% → 8%, and the bias grew linearly without catching up. Val 3.632 at step 700. |
+| 2 (2026-12-21) | looped 14 blocks, MoE in every block (655.6M / 231.7M) | **sigmoid** router as in the stack ablation, aux-free bias γ = 0.01, no aux losses | Balanced through step ~400, then degraded (busiest expert up to 5.7× the mean). Stopped at step ~620, val 3.69 at step 600. |
+| **3 (2026-12-22, running)** | looped 14 blocks, **block 0 dense** (625.1M / 231.5M) | **Run 4's: softmax router, aux loss 0.01, z-loss 0.001** | Step 100: 3.2% dropped, lb 1.014, every layer ≤ 1.9× the mean. |
 
-| | softmax, γ 0.001 | sigmoid, γ 0.01 |
+**Why launch 2 failed.** A diagnostic on its step-300 and step-600 checkpoints showed the router logits of every layer sliding down together, with their spread unchanged. In block 0 the mean sigmoid score fell from 0.106 to 0.037, the share of logits beyond ±3 rose from 7% to 85%, and the median gap between each token's 2nd and 3rd expert score shrank from 0.013 to 0.003, below 2γ for 94% of tokens. A bias step of 0.01 was then larger than the score differences it was meant to tip, so the bias rather than the router decided routing, and block 0 dropped 28% of its assignments. The recurrent blocks followed about 300 steps behind. Router weight decay was ruled out (router norms grew 7–15%). The stack ablation never showed this: it ran only 300 steps, and its block 0 was dense.
+
+**Trying to fix the router** (`experiments/run5_fix_ablation/`). Production `train.py` on a small proxy of Run 5 on a laptop CPU: 6 blocks × 256 wide, looped 2/3/1, 16 routed experts top-2 + 1 shared, a 40M-token FineWeb-Edu sample, 2,000 steps × 4,096 tokens.
+
+| arm | router | result |
 |---|---|---|
-| step 9 | 48% of assignments dropped, busiest expert 7.5× the mean | 46% dropped, 7.2× the mean |
-| steps 70–89 | collapsed in the real run (above) | **1.5–2.3% dropped, 1.7× the mean, bias oscillating** |
+| OLD | launch 2's (sigmoid, γ 0.01, MoE in every block) | Finished, val 5.2877. Stayed balanced (1–2% dropped) but drifted the same way: recurrent and coda logit means ≈ −1.2, mean score 0.24, \|bias\| 0.59 → 1.96. The proxy shows the drift but not the collapse within 2,000 steps. |
+| NEW, γ 0.003 | logits centred per token before the sigmoid, block 0 dense, aux loss 1e-3, γ 0.003 | Centring held the mean score at 0.5, but the router sharpened by widening its logit spread and γ 0.003 could not keep up: by step ~270 the recurrent blocks dropped 10–15% (worst layer 38%). Stopped. |
+| NEW, γ 0.01 | as above, γ 0.01 | Balanced up to step 250 (1.5–3% dropped), then the laptop ran out of memory. |
 
-The literature mostly uses γ = 0.001 (DeepSeek-V3; Wang et al. 2024 found 0.01 caused late-training fluctuations at 1B), so γ can be lowered at a session boundary if balance jitters late in the run (`moe_bias_update_rate` may change on resume).
+Val at step 200 was the same for all three (6.690–6.699). No aux-free variant was proven over a long run, so launch 3 goes back to Run 4's softmax + auxiliary loss, which held for 9B tokens. It keeps block 0 dense and the router weight decay. The aux-free, sigmoid and centring code stays in the repo as opt-in switches.
+
+### The optimizer: GGN-Muon vs Muon
+
+**GGN-Muon** (`experiments/curvature_opt/`) is a research prototype that adds curvature to Muon. Per weight matrix it keeps two Kronecker factors of the Gauss–Newton matrix, as in K-FAC: the input-activation covariance A (forward hooks) and the output-gradient covariance B (backward hooks). It whitens the momentum as B<sup>−1/4</sup> M A<sup>−1/4</sup> before Muon's Newton–Schulz orthogonalisation, with the inverse fourth roots computed by a coupled Newton–Schulz iteration and refreshed every 10 steps. On tiny models it won: 1.6687 ± 0.0062 vs 1.6830 ± 0.0052 for Muon at the same momentum (char-level Shakespeare, 4 blocks × 96 wide, 500 steps, 3 seeds), and 1.5359 vs 1.5678 on a 1.2M-parameter model with Run 5's switches (2,000 steps, 1 seed). In that second test, though, GGN used momentum 0.85 and lr 0.015 while Muon used 0.95 and 0.02.
+
+**Test at production settings** (`experiments/opt_ablation/`): the router-fix proxy above with Run 5's final balancing, on a Colab A100 with bf16 and `torch.compile`, 2,000 steps. Three arms separate the optimizer from the momentum change:
+
+| arm | optimizer | momentum, Muon lr | seeds | final val loss | dropped | lb | step time |
+|---|---|---|---|---|---|---|---|
+| MUON_B95 (launch 2's setting) | Muon | 0.95, 0.02 | 3 | 5.3053 ± 0.0163 | 16.5–17.3% | 1.085 | 171 ms |
+| **MUON_B85** | Muon | 0.85, 0.015 | 3 | **5.2207 ± 0.0103** | 5.5–6.8% | 1.021 | 171 ms |
+| GGN_B85 | GGN-Muon | 0.85, 0.015 | 1 | 5.2307 (seed 1337; MUON_B85: 5.2322) | 7.2% | 1.024 | 256 ms |
+
+Dropped and lb are averages from step 200 on (the proxy's 4,096-token steps drop far more than Run 5's 524,288-token steps). Step times are from the seed-1337 runs, which shared the GPU; seeds 1338–1339 ran two at a time at 120 ms per step.
+
+What this decided:
+- **No GGN-Muon.** On the same seed it matched Muon at the same momentum (−0.0015) but took 50% longer per step with statistics collected every step. In GGN's time for 2,000 steps, Muon would have run ~3,000. A separate speed benchmark at Run 5's full size measured +19% per step even with statistics every 10 steps (944 vs 793 ms).
+- **GGN's 2,000-step win on the 1.2M model came from the momentum.** Muon at 0.85 / 0.015 beat 0.95 / 0.02 on every seed (−0.085 ± 0.017) and dropped about a third as many tokens. Run 5 uses 0.85 / 0.015. Momentum and learning rate changed together, so which of the two matters was not separated.
+- **Making GGN run under `torch.compile`:** hooks don't fire inside a compiled graph, so the statistics came from one micro-batch per step run through the uncompiled model. The first GPU run went NaN at its first refresh (step 10) for two reasons. Under bf16 autocast the covariance `xᵀx` was computed in bf16 even after `.float()`. And the Newton–Schulz polynomial 3I − 3A + A² is only neutrally stable (slope −1 at the fixed point), so its error oscillates instead of shrinking. Computing the hooks in fp32 with autocast off and using the inverse-square-root cubic (15I − 10A + 3A²) / 8 (slope 0) fixed it.
+
+Caveat: a 6-block, 256-wide model on 8M tokens. The best momentum depends on batch size and run length, so Run 5's router table is watched through the end of warmup.
 
 ### Cost
 
-Measured on Colab: 8.9 s per step on an A100 80 GB at micro-batch 32 (peak memory 61 GiB, ~43% MFU). By r: 6.1 s (r = 1), 8.9 s (2), 9.8 s (3), 10.7 s (4). The whole run is 28,610 steps (~71 A100-hours of step time), so it runs over several sessions with `stop_at_step` (see [Splitting a run across sessions or months](#splitting-a-run-across-sessions-or-months)).
+Measured on Colab: 8.9 s per step on an A100 80 GB at micro-batch 32 (~43% MFU; peak memory 61 GiB on launch 2). By r: 6.1 s (r = 1), 9.0 s (2), 9.9 s (3), 10.8 s (4). The whole run is 28,610 steps (~71 A100-hours of step time), so it runs over several sessions with `stop_at_step` (see [Splitting a run across sessions or months](#splitting-a-run-across-sessions-or-months)).
 
 ---
 
@@ -324,6 +354,8 @@ nanogpt_project/
 ├── dataset.py            token files, shard globs or a text file (GPT-2 BPE), train/val split, resumable DataLoaders
 ├── train.py              training loop: bf16 autocast, grad accumulation, DDP, W&B, checkpoints, resume, LAWA snapshots
 ├── lawa.py               average the newest LAWA snapshots, compare val loss with the raw weights, optionally write lawa.pt
+├── moe_diag.py           MoE router health stats (logit mean/spread, scores, margins, load, capacity drops) for train.py's eval table
+├── router_diag.py        the same router table for saved checkpoints, on CPU: python router_diag.py --ckpt <ckpt.pt> --val <val.bin>
 ├── sample.py             generate text from a checkpoint or from OpenAI GPT-2 weights
 ├── hellaswag.py          HellaSwag accuracy of a checkpoint (acc and acc_norm)
 ├── prepare_fineweb.py    download and tokenize FineWeb-Edu into data/fineweb/ (Runs 1–3)
@@ -334,7 +366,8 @@ nanogpt_project/
 │   └── sample_config.py  every setting for sample.py (SampleConfig)
 ├── inference/            vLLM-style engine: paged KV cache (also for looped models), continuous batching, chunked prefill,
 │                         prefix caching, speculative decoding; benchmark.py, hellaswag_prefix.py
-├── experiments/          CPU ablations that chose Run 5's design: stack_ablation/, run6_ablation/ (code + every result JSON)
+├── experiments/          ablations behind Run 5: stack_ablation/, run6_ablation/ (architecture), run5_fix_ablation/ (router),
+│                         curvature_opt/ (GGN-Muon prototype), opt_ablation/ (GGN-Muon vs Muon on Colab)
 ├── Test_files/           prompts.py (probe prompts), smokeTest.py, test_kv.py, moe_bench.py
 ├── unitTests/            pytest suite for model, train, inference (incl. exact match with the Run 6 loop prototype)
 ├── results/              HellaSwag JSONs, probe generations, plots (val_loss.png, scaling_law.png + scaling_curves.json)
@@ -406,6 +439,10 @@ These switches sit on top of Run 4's architecture. Each one defaults to off / un
 | `moe_balance`, `moe_bias_update_rate` | `"aux_loss"`, `0.001` | `moe_balance="aux_free"` enables DeepSeek-V3 auxiliary-loss-free load balancing: a persistent float32 `expert_bias` buffer steers top-k selection only and is nudged by `±moe_bias_update_rate` (γ) toward the mean load once per optimizer step (all-reduced across DDP ranks). The load is summed over every pass of a looped block. Frozen during SFT/DPO. Auxiliary and z-loss terms whose coefficient is 0 are skipped. |
 | `moe_router` | `"softmax"` | `"sigmoid"` scores each expert with an independent sigmoid (DeepSeek-V3); the bias is added for selection only, and the mixing weights are the selected sigmoid scores renormalised to sum to 1. With `"softmax"` the mixing weights are the renormalised softmax probabilities. |
 | `router_weight_decay` | `False` | `True` applies weight decay to the MoE router weights like other 2-D AdamW weights (as in the stack ablation). |
+| `moe_dense_layers` | `0` | The first k blocks use a dense SwiGLU MLP instead of MoE (DeepSeek-V3's `first_k_dense`). In a looped model they must sit in the prelude (`moe_dense_layers <= loop_prelude`). |
+| `moe_router_center`, `moe_aux_sigmoid_p` | `False`, `False` | Sigmoid router only. `moe_router_center` subtracts each token's mean logit over the experts before the sigmoid, so a common drift of all logits can't push the scores towards 0 or 1. `moe_aux_sigmoid_p` makes the load-balancing loss use the normalised sigmoid scores s / Σs as the expert probabilities (DeepSeek-V3) instead of a softmax. |
+| `moe_bias_center` | `False` | aux-free only: after each bias update, subtract each layer's mean bias (top-k selection unchanged; keeps the logged bias readable). |
+| `router_diag`, `router_diag_seqs` | `True`, `8` | At every evaluation, prints a router health table with one row per MoE block (averaged across passes for looped blocks) on `router_diag_seqs` fixed val sequences: logit mean and spread, saturation, mean and top score, 2nd-vs-3rd score margin, busiest/least-used expert load vs the mean, capacity drops. Reads weights only; changes no state or RNG. `router_diag.py` prints the same stats per `(block, pass)` for a saved checkpoint. |
 | `loop`, `loop_prelude`, `loop_recur`, `loop_coda` | `"none"`, `0`, `0`, `0` | `loop="add"` makes a looped transformer: `loop_prelude` blocks run once, the next `loop_recur` blocks run r times with additive re-injection `h = inj_norm(h + e)` before each pass, and the last `loop_coda` blocks run once. Prelude + recur + coda must equal `n_layer`. |
 | `loop_r_train`, `loop_bptt`, `loop_r_infer` | `"1,2,3,4"`, `2`, `2` | Training draws r from `loop_r_train` once per optimizer step (same r on every DDP rank, seeded, and the sequence continues exactly after a resume) and backpropagates through the last `loop_bptt` passes only. Every other use (val loss, HellaSwag, `sample.py`, the inference engine) runs `loop_r_infer` passes unless told otherwise. |
 | `lawa_interval`, `lawa_k` | `0`, `5` | `lawa_interval > 0` saves an fp32 snapshot of the weights to `out_dir/lawa/` every `lawa_interval` steps once warmup is over, keeping the newest `lawa_k`. See [LAWA](#lawa-latest-weight-averaging). |
@@ -417,11 +454,15 @@ These switches sit on top of Run 4's architecture. Each one defaults to off / un
 
 ```
 14L / 1024d, loop="add" 3/8/3, loop_r_train="1,2,3,4", loop_bptt=2, loop_r_infer=2,
-moe16x2+1s (655.60M total, 231.72M active), qk_norm=True, value_residual=True,
-moe_balance="aux_free", moe_router="sigmoid", moe_bias_update_rate=0.01,
-moe_aux_loss_coef=0.0, moe_z_loss_coef=0.0, router_weight_decay=True,
-optimizer="muon", lr_schedule="wsd", min_lr=0.0, lawa_interval=950, lawa_k=5
+moe16x2+1s with block 0 dense: moe_dense_layers=1 (625.11M total, 231.50M active),
+qk_norm=True, value_residual=True, capacity_factor=1.25,
+moe_balance="aux_loss", moe_router="softmax", moe_aux_loss_coef=0.01, moe_z_loss_coef=0.001,
+router_weight_decay=True, router_diag=True,
+optimizer="muon", muon_momentum=0.85, muon_lr=0.015, muon_weight_decay=0.01, learning_rate=4e-4,
+lr_schedule="wsd", warmup_frac=0.025, min_lr=0.0, lawa_interval=950, lawa_k=5
 ```
+
+The settings of the two failed launches are kept as comments above the lines that changed (launch 2: `moe_balance="aux_free"`, `moe_router="sigmoid"`, γ 0.01, no aux losses, no dense block, Muon 0.95 / 0.02).
 
 The config's `wsd_decay_start = 22880` was set before the exact step count was known. Pass `--wsd_decay_start=22888` (`int(0.8 × 28,610)`) in every session; `wsd_decay_start` may change on resume.
 
@@ -474,7 +515,7 @@ To extend pretraining past the 15B Run 5 epoch on new shards, start from the pre
 
 Set `init_from = "resume"` and run `train.py` again. Training continues from the step of the last checkpoint, with the same LR schedule, optimizer state, data order and W&B run. The already-trained batches of the current epoch are skipped, which takes a few minutes of silence after the "skipping" line.
 
-The config is first compared with the one saved in the checkpoint. Any difference in architecture (including every `loop_*` setting and `moe_router`), data, batch sizes, optimizer or LR schedule stops the resume with a list of every mismatch. These settings may change: `out_dir`, `data_dir`, `log_interval`, `eval_interval`, `eval_iters`, `eval_only`, `wandb_*`, `wandb_fresh_run`, `max_epochs`, `max_iters`, `wsd_decay_start`, `save_stable_ckpt`, `stop_at_step`, `num_workers`, `backend`, `device`, `dtype`, `compile`, `ckpt_interval`, `train_files`, `lawa_interval`, `lawa_k`, `moe_bias_update_rate`. A looped run also continues the same sequence of r values. The number of GPUs may change too: a single-GPU checkpoint resumes under `torchrun`. Changing `max_epochs` also stretches the cosine schedule.
+The config is first compared with the one saved in the checkpoint. Any difference in architecture (including every `loop_*` setting and `moe_router`), data, batch sizes, optimizer or LR schedule stops the resume with a list of every mismatch. These settings may change: `out_dir`, `data_dir`, `log_interval`, `eval_interval`, `eval_iters`, `eval_only`, `wandb_*`, `wandb_fresh_run`, `max_epochs`, `max_iters`, `wsd_decay_start`, `save_stable_ckpt`, `stop_at_step`, `num_workers`, `backend`, `device`, `dtype`, `compile`, `ckpt_interval`, `train_files`, `lawa_interval`, `lawa_k`, `moe_bias_update_rate`, `moe_bias_center`, `moe_aux_loss_coef`, `router_diag`, `router_diag_seqs`. A looped run also continues the same sequence of r values. The number of GPUs may change too: a single-GPU checkpoint resumes under `torchrun`. Changing `max_epochs` also stretches the cosine schedule.
 
 ### Sample and evaluate
 
@@ -507,5 +548,5 @@ python -m inference.hellaswag_prefix --ckpt <out_dir>/best.pt --limit 50
 - **Architecture:** GPT-2 (Radford et al., 2019); LLaMA-style blocks from [LLaMA](https://arxiv.org/abs/2302.13971) (Touvron et al., 2023): [RMSNorm](https://arxiv.org/abs/1910.07467) (Zhang & Sennrich, 2019), [SwiGLU](https://arxiv.org/abs/2002.05202) (Shazeer, 2020), [RoPE](https://arxiv.org/abs/2104.09864) (Su et al., 2021).
 - **Training setup:** hyperparameters from [GPT-3](https://arxiv.org/abs/2005.14165) (Brown et al., 2020); token budget from [Chinchilla](https://arxiv.org/abs/2203.15556) (Hoffmann et al., 2022).
 - **Data repetition:** [Scaling Data-Constrained Language Models](https://arxiv.org/abs/2305.16264) (Muennighoff et al., 2023).
-- **Run 5 architecture and training:** QK-Norm ([Henry et al., 2020](https://arxiv.org/abs/2010.04245)); [Value Residual Learning](https://arxiv.org/abs/2410.17897) (Zhou et al., 2024); shared experts and auxiliary-loss-free balancing with sigmoid routing from [DeepSeek-V3](https://arxiv.org/abs/2412.19437) (DeepSeek-AI, 2024) and [Auxiliary-Loss-Free Load Balancing](https://arxiv.org/abs/2408.15664) (Wang et al., 2024); [Muon](https://kellerjordan.github.io/posts/muon/) (Keller Jordan, 2024); WSD schedule ([MiniCPM](https://arxiv.org/abs/2404.06395), Hu et al., 2024); looped / recurrent-depth transformers ([Geiping et al., 2025](https://arxiv.org/abs/2502.05171)); [LAWA](https://arxiv.org/abs/2209.14981) (Kaddour, 2022).
+- **Run 5 architecture and training:** QK-Norm ([Henry et al., 2020](https://arxiv.org/abs/2010.04245)); [Value Residual Learning](https://arxiv.org/abs/2410.17897) (Zhou et al., 2024); shared experts and a dense first block from [DeepSeek-V3](https://arxiv.org/abs/2412.19437) (DeepSeek-AI, 2024), whose auxiliary-loss-free balancing ([Wang et al., 2024](https://arxiv.org/abs/2408.15664)) and sigmoid routing the failed launches used; [Muon](https://kellerjordan.github.io/posts/muon/) (Keller Jordan, 2024); GGN-Muon's Kronecker-factored curvature from [K-FAC](https://arxiv.org/abs/1503.05671) (Martens & Grosse, 2015) and [Shampoo](https://arxiv.org/abs/1802.09568) (Gupta et al., 2018); WSD schedule ([MiniCPM](https://arxiv.org/abs/2404.06395), Hu et al., 2024); looped / recurrent-depth transformers ([Geiping et al., 2025](https://arxiv.org/abs/2502.05171)); [LAWA](https://arxiv.org/abs/2209.14981) (Kaddour, 2022).
 - **Mixture of experts:** top-k routing from [Outrageously Large Neural Networks](https://arxiv.org/abs/1701.06538) (Shazeer et al., 2017); load-balancing loss and capacity factor from [Switch Transformers](https://arxiv.org/abs/2101.03961) (Fedus et al., 2021); router z-loss from [ST-MoE](https://arxiv.org/abs/2202.08906) (Zoph et al., 2022); 8 SwiGLU experts with top-2 routing as in [Mixtral](https://arxiv.org/abs/2401.04088) (Jiang et al., 2024).

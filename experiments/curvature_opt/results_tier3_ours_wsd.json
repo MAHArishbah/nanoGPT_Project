@@ -1,0 +1,72 @@
+{
+  "EoSMuon": {
+    "best_lr": 0.015,
+    "val": 1.797,
+    "best_val": 1.797,
+    "val_hist": [
+      2.1015,
+      1.9271,
+      1.797
+    ],
+    "ms_per_step": 702.1,
+    "opt_ms_per_step": 198.27,
+    "mem_ratio": 2.98,
+    "diverged": false
+  },
+  "EoSMuonNeuron": {
+    "best_lr": 0.03,
+    "val": 1.8002,
+    "best_val": 1.8002,
+    "val_hist": [
+      2.1206,
+      1.9217,
+      1.8002
+    ],
+    "ms_per_step": 614.09,
+    "opt_ms_per_step": 193.41,
+    "mem_ratio": 3.02,
+    "diverged": false
+  },
+  "DynaSpec": {
+    "best_lr": 0.015,
+    "val": 1.819,
+    "best_val": 1.819,
+    "val_hist": [
+      2.1388,
+      1.9367,
+      1.819
+    ],
+    "ms_per_step": 602.14,
+    "opt_ms_per_step": 226.13,
+    "mem_ratio": 3.56,
+    "diverged": false
+  },
+  "CoherSpec": {
+    "best_lr": 0.02,
+    "val": 1.783,
+    "best_val": 1.783,
+    "val_hist": [
+      2.1047,
+      1.9161,
+      1.783
+    ],
+    "ms_per_step": 699.06,
+    "opt_ms_per_step": 259.47,
+    "mem_ratio": 3.72,
+    "diverged": false
+  },
+  "CurvLeadMuon": {
+    "best_lr": 0.015,
+    "val": 1.7771,
+    "best_val": 1.7771,
+    "val_hist": [
+      2.0901,
+      1.9254,
+      1.7771
+    ],
+    "ms_per_step": 544.21,
+    "opt_ms_per_step": 148.18,
+    "mem_ratio": 2.98,
+    "diverged": false
+  }
+}

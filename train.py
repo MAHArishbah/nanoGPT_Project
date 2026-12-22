@@ -34,6 +34,7 @@ from config import TrainConfig
 from dataset import build_dataloaders
 # from model import GPT, GPTConfig, moe_shared_hidden_size
 from model import GPT, GPTConfig, MoEMLP, moe_shared_hidden_size
+from moe_diag import block_role, collect_router_stats
 from muon import build_muon_optimizer
 
  # ---------------------------------------------------------------- Globals
@@ -60,8 +61,13 @@ RESUME_MAY_DIFFER = {
     # "wsd_decay_start", "max_iters",
     # "wsd_decay_start", "max_iters", "stop_at_step",
     # "wsd_decay_start", "max_iters", "stop_at_step", "save_stable_ckpt", "wandb_fresh_run",
+    # "wsd_decay_start", "max_iters", "stop_at_step", "save_stable_ckpt", "wandb_fresh_run",
+    # "lawa_interval", "lawa_k", "moe_bias_update_rate",
     "wsd_decay_start", "max_iters", "stop_at_step", "save_stable_ckpt", "wandb_fresh_run",
-    "lawa_interval", "lawa_k", "moe_bias_update_rate",
+    # "lawa_interval", "lawa_k", "moe_bias_update_rate", "moe_bias_center",
+    # "router_diag", "router_diag_seqs",
+    "lawa_interval", "lawa_k", "moe_bias_update_rate", "moe_bias_center",
+    "moe_aux_loss_coef", "router_diag", "router_diag_seqs",
 }
 # defaults for training fields added after older checkpoints were saved, so old checkpoints
 # still resume cleanly with default settings (and refuse e.g. switching to optimizer='muon')
@@ -77,6 +83,9 @@ LEGACY_TRAIN_DEFAULTS = {
     "max_iters": 0,
     "stop_at_step": 0,
     "moe_bias_update_rate": 0.001,
+    "moe_bias_center": False,
+    "router_diag": True,
+    "router_diag_seqs": 8,
     "router_weight_decay": False,
     "save_stable_ckpt": True,
     "wandb_fresh_run": False,
@@ -95,11 +104,13 @@ def resolve_device(name):
 
 
 @torch.no_grad()
-def update_expert_bias(raw_model, load_accum, rate, ddp=None):
+# def update_expert_bias(raw_model, load_accum, rate, ddp=None):
+def update_expert_bias(raw_model, load_accum, rate, ddp=None, center=False):
     """Update each MoE layer's DeepSeek-V3 expert_bias in place once per optimizer step.
 
     Under DDP, all-reduces load_accum across ranks first so every rank applies the identical
     update. Runs in place on raw_model's buffers so torch.compile never recompiles.
+    When center=True, subtracts each layer's mean bias (no effect on top-k; keeps logs readable).
     sft.py and dpo.py never call this helper, so expert_bias stays frozen during fine-tuning.
     """
     if ddp is None:
@@ -112,6 +123,8 @@ def update_expert_bias(raw_model, load_accum, rate, ddp=None):
     for i, mlp in enumerate(moe_layers):
         mean = loads[i].mean()
         mlp.expert_bias.add_(rate * torch.sign(mean - loads[i]))
+        if center:
+            mlp.expert_bias.sub_(mlp.expert_bias.mean())
     return loads
 
 
@@ -335,7 +348,11 @@ def verify_resume_config(checkpoint, run_config, data_stats):
             continue
         saved = saved_args[key]
         if saved != run_config[key]:
-            mismatches.append(f"{key}: checkpoint={saved!r}, current={run_config[key]!r}")
+            # mismatches.append(f"{key}: checkpoint={saved!r}, current={run_config[key]!r}")
+            if key in RESUME_MAY_DIFFER:
+                print(f"note: {key} changed since the checkpoint: {saved!r} -> {run_config[key]!r}")
+            else:
+                mismatches.append(f"{key}: checkpoint={saved!r}, current={run_config[key]!r}")
 
     saved_config = {**LEGACY_TRAIN_DEFAULTS, **checkpoint["config"]}
     for key in sorted(set(saved_config) | set(run_config)):
@@ -439,6 +456,16 @@ def main(cfg):
         raise ValueError(f"unknown moe_router {cfg.moe_router!r}, use 'softmax' or 'sigmoid'")
     if cfg.moe_router == "sigmoid" and (cfg.mlp != "moe" or cfg.moe_balance != "aux_free"):
         raise ValueError("moe_router='sigmoid' requires mlp='moe' and moe_balance='aux_free'")
+    if not (0 <= cfg.moe_dense_layers < cfg.n_layer):
+        raise ValueError(
+            f"moe_dense_layers ({cfg.moe_dense_layers}) must satisfy 0 <= moe_dense_layers < n_layer ({cfg.n_layer})"
+        )
+    if cfg.moe_dense_layers > 0 and cfg.mlp != "moe":
+        raise ValueError("moe_dense_layers > 0 requires mlp='moe'")
+    if cfg.moe_router_center and (cfg.mlp != "moe" or cfg.moe_router != "sigmoid"):
+        raise ValueError("moe_router_center=True requires mlp='moe' and moe_router='sigmoid'")
+    if cfg.moe_aux_sigmoid_p and (cfg.mlp != "moe" or cfg.moe_router != "sigmoid"):
+        raise ValueError("moe_aux_sigmoid_p=True requires mlp='moe' and moe_router='sigmoid'")
     if cfg.loop not in ("none", "add"):
         raise ValueError(f"unknown loop {cfg.loop!r}, use 'none' or 'add'")
     r_train_list = None
@@ -452,6 +479,11 @@ def main(cfg):
             raise ValueError(f"loop_recur ({cfg.loop_recur}) must be >= 1 when loop='add'")
         if cfg.loop_r_infer < 1:
             raise ValueError(f"loop_r_infer ({cfg.loop_r_infer}) must be >= 1 when loop='add'")
+        if cfg.moe_dense_layers > cfg.loop_prelude:
+            raise ValueError(
+                f"moe_dense_layers ({cfg.moe_dense_layers}) must be <= loop_prelude ({cfg.loop_prelude}) "
+                f"when loop='add'"
+            )
         r_train_list = [int(x.strip()) for x in cfg.loop_r_train.split(",") if x.strip()]
         if not r_train_list or any(r < 1 for r in r_train_list):
             raise ValueError(f"loop_r_train ({cfg.loop_r_train!r}) must list positive integers")
@@ -504,6 +536,11 @@ def main(cfg):
     elif cfg.init_from == "resume":
         checkpoint = load_resume_checkpoint(ckpt_path, device)
         verify_resume_config(checkpoint, run_config, data_stats)
+        saved_aux_coef = checkpoint["model_args"].get("moe_aux_loss_coef", GPTConfig.moe_aux_loss_coef)
+        if saved_aux_coef != cfg.moe_aux_loss_coef:
+            if master_process:
+                print(f"moe_aux_loss_coef: {saved_aux_coef} -> {cfg.moe_aux_loss_coef} (resume override)")
+            checkpoint["model_args"] = {**checkpoint["model_args"], "moe_aux_loss_coef": cfg.moe_aux_loss_coef}
         model = GPT.from_checkpoint(checkpoint)
         iter_num = checkpoint["iter_num"]
         # continue in the epoch the checkpoint was saved in, or in the next one if it was saved at an epoch's end
@@ -621,7 +658,8 @@ def main(cfg):
     # ---------------------------------------------------------------- logging
     aux_free = model_args["mlp"] == "moe" and model_args["moe_balance"] == "aux_free"
     looped = model_args["loop"] == "add"
-    n_moe_layers = sum(1 for m in raw_model.modules() if isinstance(m, MoEMLP))
+    moe_block_indices = [i for i, b in enumerate(raw_model.transformer.h) if getattr(b, "is_moe", False)]
+    n_moe_layers = len(moe_block_indices)
     if model_args["mlp"] == "moe":
         shared_tag = f"+{model_args['moe_shared_experts']}s" if model_args["moe_shared_experts"] > 0 else ""
         mlp_tag = f"moe{model_args['n_expert']}x{model_args['n_expert_active']}{shared_tag}"
@@ -638,6 +676,10 @@ def main(cfg):
             extras.append(model_args["moe_balance"])
             if model_args["moe_router"] != "softmax":
                 extras.append(model_args["moe_router"])
+            if model_args["moe_router_center"]:
+                extras.append("router_center")
+            if model_args["moe_dense_layers"] > 0:
+                extras.append(f"d{model_args['moe_dense_layers']}")
         if looped:
             extras.append(f"loop{model_args['loop_prelude']}x{model_args['loop_recur']}x{model_args['loop_coda']}")
         extra_str = f" ({', '.join(extras)})" if extras else ""
@@ -737,9 +779,18 @@ def main(cfg):
         wandb.define_metric("iter")
         wandb.define_metric("train/*", step_metric="iter")
         wandb.define_metric("eval/*", step_metric="iter")
+        wandb.define_metric("router/*", step_metric="iter")
         wandb.define_metric("sys/*", step_metric="iter")
         # the runs table shows each run's lowest val loss instead of its latest
         wandb.define_metric("eval/val_loss", step_metric="iter", summary="min")
+
+    # fixed diagnostic batch for MoE router health table (master only, zero RNG)
+    diag_idx = None
+    if cfg.router_diag and model_args["mlp"] == "moe" and master_process and cfg.router_diag_seqs > 0:
+        val_ds = val_loader.dataset
+        n_diag = min(cfg.router_diag_seqs, len(val_ds))
+        if n_diag > 0:
+            diag_idx = torch.stack([val_ds[i][0] for i in range(n_diag)]).to(device)
 
     # ---------------------------------------------------------------- training loop
     # looped transformer r sampler: identical seed on every DDP rank so all ranks use the same r;
@@ -788,6 +839,7 @@ def main(cfg):
             loss_accum = torch.zeros((), device=device) # loss over all tokens in one opt step
             # MoE router stats over the step (all zero for dense models): aux_loss, lb_loss, z_loss, drop_frac
             aux_accum = {k: torch.zeros((), device=device) for k in ("aux_loss", "lb_loss", "z_loss", "drop_frac")}
+            drop_per_block_accum = torch.zeros(n_moe_layers, device=device) if n_moe_layers > 0 else None
             load_accum = torch.zeros(n_moe_layers, model_args["n_expert"], device=device) if aux_free else None
             # draw r ONCE per optimizer step (all micro-steps and all DDP ranks share this r)
             r_step = int(loop_rng.choice(r_train_list)) if looped else None
@@ -815,6 +867,8 @@ def main(cfg):
                 loss_accum += loss.detach()  # logged loss stays the plain cross-entropy, comparable to dense runs
                 for k in aux_accum:
                     aux_accum[k] += aux[k].detach() / grad_accum_steps
+                if drop_per_block_accum is not None:
+                    drop_per_block_accum += aux["drop_per_block"].detach() / grad_accum_steps
                 if aux_free:
                     load_accum += aux["expert_load"].detach()
                 # the router's balancing losses are trained together with the LM loss
@@ -830,7 +884,10 @@ def main(cfg):
             optimizer.step()
             optimizer.zero_grad(set_to_none=True)  # release gradient memory until the next backward
             if aux_free:
-                global_load = update_expert_bias(raw_model, load_accum, cfg.moe_bias_update_rate, ddp=ddp)
+                # global_load = update_expert_bias(raw_model, load_accum, cfg.moe_bias_update_rate, ddp=ddp)
+                global_load = update_expert_bias(
+                    raw_model, load_accum, cfg.moe_bias_update_rate, ddp=ddp, center=cfg.moe_bias_center
+                )
 
             # timing and logging
             if device_type == "cuda":
@@ -860,6 +917,13 @@ def main(cfg):
                     f" | lb {aux_accum['lb_loss'].item():.3f} | drop {aux_accum['drop_frac'].item() * 100:.1f}%"
                     if model_args["mlp"] == "moe" else ""
                 )
+                drop_vals = None
+                if drop_per_block_accum is not None:
+                    drop_vals = drop_per_block_accum.tolist()
+                    worst_pos = max(range(len(drop_vals)), key=lambda j: drop_vals[j])
+                    worst_drop = drop_vals[worst_pos]
+                    worst_drop_layer = moe_block_indices[worst_pos]
+                    moe_str += f" | drop max {worst_drop * 100:.1f}% (L{worst_drop_layer})"
                 if aux_free:
                     absmax = max(m.expert_bias.abs().max().item() for m in raw_model.modules() if isinstance(m, MoEMLP))
                     load_ratio = (global_load.max(dim=-1).values / global_load.mean(dim=-1).clamp_min(1e-9)).max().item()
@@ -893,6 +957,11 @@ def main(cfg):
                         metrics["train/loop_r"] = r_step
                     if model_args["mlp"] == "moe":
                         metrics.update({f"train/{k}": v.item() for k, v in aux_accum.items()})
+                    if drop_vals is not None:
+                        metrics["train/drop_max"] = worst_drop
+                        metrics["train/drop_max_layer"] = worst_drop_layer
+                        for b_idx, d_val in zip(moe_block_indices, drop_vals):
+                            metrics[f"train/drop/L{b_idx}"] = d_val
                     if aux_free:
                         metrics["train/expert_bias_absmax"] = absmax
                         metrics["train/load_max_over_mean"] = load_ratio
@@ -945,8 +1014,69 @@ def main(cfg):
                         f"{label}: train loss {losses['train']:.4f}, val loss {losses['val']:.4f} "
                         f"(best {best_val_loss:.4f} at step {best_iter})"
                     )
+                    router_wandb = {}
+                    if diag_idx is not None:
+                        was_training = raw_model.training
+                        raw_model.eval()
+                        try:
+                            records = collect_router_stats(
+                                raw_model,
+                                diag_idx,
+                                loop_r=model_args["loop_r_infer"] if looped else None,
+                                gamma=cfg.moe_bias_update_rate,
+                                ctx=ctx,
+                            )
+                        finally:
+                            raw_model.train(was_training)
+                        by_block = {}
+                        for b_idx, _p, st in records:
+                            by_block.setdefault(b_idx, []).append(st)
+                        per_block = {
+                            b_idx: {k: sum(d[k] for d in ds) / len(ds) for k in ds[0]}
+                            for b_idx, ds in sorted(by_block.items())
+                        }
+                        if per_block:
+                            for b_idx, st in per_block.items():
+                                print(
+                                    f"router L{b_idx:2d} {block_role(raw_model.config, b_idx)} | "
+                                    f"logit_mean {st['logit_mean']:+.2f} std {st['logit_std']:.2f} sat {st['sat_pct']:.1f}% | "
+                                    f"s {st['mean_s']:.2f} top1 {st['top1_s']:.2f} sens {st['sens']:.2f} | "
+                                    f"marg {st['margin_med']:.3f} <2g {st['small_pct']:.1f}% | "
+                                    f"bmarg {st['bmargin_med']:.3f} <2g {st['bsmall_pct']:.1f}% | "
+                                    f"load {st['load_max_mean']:.2f}/{st['load_min_mean']:.2f} | "
+                                    f"capdrop {st['capdrop_pct']:.1f}% (1st {st['capdrop_first']:.1f}%) | "
+                                    f"bias spread {st['bias_spread']:.3f}"
+                                )
+                                for mk in (
+                                    "logit_mean", "logit_std", "sat_pct", "mean_s", "top1_s",
+                                    "sens", "margin_med", "small_pct", "bmargin_med", "bsmall_pct",
+                                    "load_max_mean", "capdrop_pct", "bias_spread",
+                                ):
+                                    router_wandb[f"router/L{b_idx}/{mk}"] = st[mk]
+                            min_s_b = min(per_block, key=lambda i: per_block[i]["mean_s"])
+                            min_m_b = min(per_block, key=lambda i: per_block[i]["margin_med"])
+                            max_sm_b = max(per_block, key=lambda i: per_block[i]["small_pct"])
+                            min_bm_b = min(per_block, key=lambda i: per_block[i]["bmargin_med"])
+                            max_bsm_b = max(per_block, key=lambda i: per_block[i]["bsmall_pct"])
+                            max_ld_b = max(per_block, key=lambda i: per_block[i]["load_max_mean"])
+                            max_cd_b = max(per_block, key=lambda i: per_block[i]["capdrop_pct"])
+                            print(
+                                f"router worst | min mean_s {per_block[min_s_b]['mean_s']:.2f} (L{min_s_b}) | "
+                                f"min marg {per_block[min_m_b]['margin_med']:.3f} (L{min_m_b}) | "
+                                f"min bmarg {per_block[min_bm_b]['bmargin_med']:.3f} (L{min_bm_b}) | "
+                                f"max <2g {per_block[max_sm_b]['small_pct']:.1f}% (L{max_sm_b}) | "
+                                f"max load {per_block[max_ld_b]['load_max_mean']:.2f} (L{max_ld_b}) | "
+                                f"max capdrop {per_block[max_cd_b]['capdrop_pct']:.1f}% (L{max_cd_b})"
+                            )
+                            router_wandb["router/min_mean_s"] = per_block[min_s_b]["mean_s"]
+                            router_wandb["router/min_margin_med"] = per_block[min_m_b]["margin_med"]
+                            router_wandb["router/min_bmargin_med"] = per_block[min_bm_b]["bmargin_med"]
+                            router_wandb["router/max_small_pct"] = per_block[max_sm_b]["small_pct"]
+                            router_wandb["router/max_bsmall_pct"] = per_block[max_bsm_b]["bsmall_pct"]
+                            router_wandb["router/max_load_max_mean"] = per_block[max_ld_b]["load_max_mean"]
+                            router_wandb["router/max_capdrop_pct"] = per_block[max_cd_b]["capdrop_pct"]
                     if use_wandb:
-                        wandb.log({
+                        eval_metrics = {
                             "iter": iter_num,
                             "epoch": epoch,
                             "eval/train_loss": losses["train"],
@@ -959,7 +1089,9 @@ def main(cfg):
                             "eval/best_val_loss": best_val_loss,
                             "eval/best_epoch": best_epoch,
                             "eval/best_step": best_iter,
-                        })
+                        }
+                        eval_metrics.update(router_wandb)
+                        wandb.log(eval_metrics)
 
                     if not save_now:
                         t0 = time.time()  # keep evaluation out of the next step's timing

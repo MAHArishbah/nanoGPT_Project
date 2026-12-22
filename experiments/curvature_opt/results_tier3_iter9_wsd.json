@@ -1,0 +1,86 @@
+{
+  "GGNMuon_p25": {
+    "best_lr": 0.015,
+    "val": 1.754,
+    "best_val": 1.754,
+    "val_hist": [
+      2.0572,
+      1.8925,
+      1.754
+    ],
+    "ms_per_step": 764.42,
+    "opt_ms_per_step": 252.51,
+    "mem_ratio": 3.24,
+    "diverged": false
+  },
+  "GGNMuon_p50": {
+    "best_lr": 0.015,
+    "val": 1.7572,
+    "best_val": 1.7572,
+    "val_hist": [
+      2.0738,
+      1.9053,
+      1.7572
+    ],
+    "ms_per_step": 371.4,
+    "opt_ms_per_step": 119.16,
+    "mem_ratio": 3.24,
+    "diverged": false
+  },
+  "GGNMuon_Pure50": {
+    "best_lr": 0.015,
+    "val": 1.759,
+    "best_val": 1.759,
+    "val_hist": [
+      2.0646,
+      1.896,
+      1.759
+    ],
+    "ms_per_step": 339.64,
+    "opt_ms_per_step": 100.86,
+    "mem_ratio": 2.84,
+    "diverged": false
+  },
+  "GGNMuon_InOnly": {
+    "best_lr": 0.03,
+    "val": 1.7578,
+    "best_val": 1.7578,
+    "val_hist": [
+      2.0752,
+      1.9189,
+      1.7578
+    ],
+    "ms_per_step": 357.92,
+    "opt_ms_per_step": 115.24,
+    "mem_ratio": 2.41,
+    "diverged": false
+  },
+  "CurvionFast": {
+    "best_lr": 0.015,
+    "val": 1.7623,
+    "best_val": 1.7623,
+    "val_hist": [
+      2.072,
+      1.9073,
+      1.7623
+    ],
+    "ms_per_step": 362.06,
+    "opt_ms_per_step": 119.73,
+    "mem_ratio": 2.36,
+    "diverged": false
+  },
+  "CurvionMatrix": {
+    "best_lr": 0.015,
+    "val": 1.7637,
+    "best_val": 1.7637,
+    "val_hist": [
+      2.073,
+      1.9026,
+      1.7637
+    ],
+    "ms_per_step": 470.07,
+    "opt_ms_per_step": 198.4,
+    "mem_ratio": 5.07,
+    "diverged": false
+  }
+}

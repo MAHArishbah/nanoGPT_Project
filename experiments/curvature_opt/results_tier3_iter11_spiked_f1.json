@@ -1,0 +1,30 @@
+{
+  "SpikedGGN_r16_f1": {
+    "best_lr": 0.015,
+    "val": 1.7572,
+    "best_val": 1.7572,
+    "val_hist": [
+      2.0671,
+      1.9017,
+      1.7572
+    ],
+    "ms_per_step": 373.74,
+    "opt_ms_per_step": 147.27,
+    "mem_ratio": 2.24,
+    "diverged": false
+  },
+  "SpikedGGN_r24_f1": {
+    "best_lr": 0.015,
+    "val": 1.7552,
+    "best_val": 1.7552,
+    "val_hist": [
+      2.0556,
+      1.8962,
+      1.7552
+    ],
+    "ms_per_step": 399.99,
+    "opt_ms_per_step": 165.91,
+    "mem_ratio": 2.67,
+    "diverged": false
+  }
+}

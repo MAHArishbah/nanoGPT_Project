@@ -1,0 +1,100 @@
+{
+  "AdaPolar_p1": {
+    "best_lr": 0.015,
+    "val": 1.7613,
+    "best_val": 1.7613,
+    "val_hist": [
+      2.0655,
+      1.9059,
+      1.7613
+    ],
+    "ms_per_step": 615.22,
+    "opt_ms_per_step": 174.22,
+    "mem_ratio": 2.0,
+    "diverged": false
+  },
+  "AdaPolar_p05": {
+    "best_lr": 0.015,
+    "val": 1.7602,
+    "best_val": 1.7602,
+    "val_hist": [
+      2.0716,
+      1.9002,
+      1.7602
+    ],
+    "ms_per_step": 696.89,
+    "opt_ms_per_step": 193.73,
+    "mem_ratio": 2.0,
+    "diverged": false
+  },
+  "InnovPolar_p05": {
+    "best_lr": 0.015,
+    "val": 1.7611,
+    "best_val": 1.7611,
+    "val_hist": [
+      2.0816,
+      1.9006,
+      1.7611
+    ],
+    "ms_per_step": 760.03,
+    "opt_ms_per_step": 195.02,
+    "mem_ratio": 2.0,
+    "diverged": false
+  },
+  "KronInnovPolar": {
+    "best_lr": 0.015,
+    "val": 1.7618,
+    "best_val": 1.7618,
+    "val_hist": [
+      2.0618,
+      1.9032,
+      1.7618
+    ],
+    "ms_per_step": 423.63,
+    "opt_ms_per_step": 126.45,
+    "mem_ratio": 1.03,
+    "diverged": false
+  },
+  "PolarGGN_p25": {
+    "best_lr": 0.015,
+    "val": 1.7517,
+    "best_val": 1.7517,
+    "val_hist": [
+      2.0519,
+      1.8892,
+      1.7517
+    ],
+    "ms_per_step": 454.93,
+    "opt_ms_per_step": 198.23,
+    "mem_ratio": 6.32,
+    "diverged": false
+  },
+  "CoherEoS_b85": {
+    "best_lr": 0.015,
+    "val": 1.7568,
+    "best_val": 1.7568,
+    "val_hist": [
+      2.0614,
+      1.9081,
+      1.7568
+    ],
+    "ms_per_step": 359.68,
+    "opt_ms_per_step": 143.48,
+    "mem_ratio": 4.08,
+    "diverged": false
+  },
+  "EoS_b85_Nor": {
+    "best_lr": 0.015,
+    "val": 1.7604,
+    "best_val": 1.7604,
+    "val_hist": [
+      2.0686,
+      1.9,
+      1.7604
+    ],
+    "ms_per_step": 305.02,
+    "opt_ms_per_step": 91.97,
+    "mem_ratio": 2.27,
+    "diverged": false
+  }
+}

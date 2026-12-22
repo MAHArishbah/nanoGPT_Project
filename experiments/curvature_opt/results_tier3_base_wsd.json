@@ -1,0 +1,44 @@
+{
+  "AdamW": {
+    "best_lr": 0.002,
+    "val": 1.9965,
+    "best_val": 1.9965,
+    "val_hist": [
+      2.3788,
+      2.1721,
+      1.9965
+    ],
+    "ms_per_step": 527.5,
+    "opt_ms_per_step": 21.75,
+    "mem_ratio": 2.0,
+    "diverged": false
+  },
+  "Muon": {
+    "best_lr": 0.015,
+    "val": 1.8074,
+    "best_val": 1.8074,
+    "val_hist": [
+      2.1092,
+      1.9353,
+      1.8074
+    ],
+    "ms_per_step": 600.23,
+    "opt_ms_per_step": 145.36,
+    "mem_ratio": 1.02,
+    "diverged": false
+  },
+  "NorMuon": {
+    "best_lr": 0.015,
+    "val": 1.7992,
+    "best_val": 1.7992,
+    "val_hist": [
+      2.0926,
+      1.9213,
+      1.7992
+    ],
+    "ms_per_step": 630.35,
+    "opt_ms_per_step": 170.24,
+    "mem_ratio": 1.03,
+    "diverged": false
+  }
+}

@@ -1,0 +1,58 @@
+{
+  "EoSMuonLead": {
+    "best_lr": 0.015,
+    "val": 1.7641,
+    "best_val": 1.7641,
+    "val_hist": [
+      2.0775,
+      1.9023,
+      1.7641
+    ],
+    "ms_per_step": 729.1,
+    "opt_ms_per_step": 205.27,
+    "mem_ratio": 2.98,
+    "diverged": false
+  },
+  "WienerEoS": {
+    "best_lr": 0.015,
+    "val": 1.7872,
+    "best_val": 1.7872,
+    "val_hist": [
+      2.0959,
+      1.9026,
+      1.7872
+    ],
+    "ms_per_step": 719.12,
+    "opt_ms_per_step": 204.14,
+    "mem_ratio": 2.98,
+    "diverged": false
+  },
+  "WienerEoS_JL16": {
+    "best_lr": 0.015,
+    "val": 1.7892,
+    "best_val": 1.7892,
+    "val_hist": [
+      2.0879,
+      1.903,
+      1.7892
+    ],
+    "ms_per_step": 600.16,
+    "opt_ms_per_step": 171.86,
+    "mem_ratio": 2.26,
+    "diverged": false
+  },
+  "WienerEoS_Nor": {
+    "best_lr": 0.015,
+    "val": 1.7815,
+    "best_val": 1.7815,
+    "val_hist": [
+      2.0797,
+      1.9087,
+      1.7815
+    ],
+    "ms_per_step": 630.26,
+    "opt_ms_per_step": 192.64,
+    "mem_ratio": 2.99,
+    "diverged": false
+  }
+}

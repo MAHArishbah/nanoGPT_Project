@@ -1,0 +1,100 @@
+{
+  "Muon_b0.85": {
+    "best_lr": 0.015,
+    "val": 1.7618,
+    "best_val": 1.7618,
+    "val_hist": [
+      2.0692,
+      1.9154,
+      1.7618
+    ],
+    "ms_per_step": 640.41,
+    "opt_ms_per_step": 155.54,
+    "mem_ratio": 1.02,
+    "diverged": false
+  },
+  "Muon_b0.80": {
+    "best_lr": 0.015,
+    "val": 1.7632,
+    "best_val": 1.7632,
+    "val_hist": [
+      2.069,
+      1.902,
+      1.7632
+    ],
+    "ms_per_step": 560.36,
+    "opt_ms_per_step": 138.28,
+    "mem_ratio": 1.02,
+    "diverged": false
+  },
+  "NorMuon_b0.85": {
+    "best_lr": 0.015,
+    "val": 1.7604,
+    "best_val": 1.7604,
+    "val_hist": [
+      2.0702,
+      1.9076,
+      1.7604
+    ],
+    "ms_per_step": 595.35,
+    "opt_ms_per_step": 159.1,
+    "mem_ratio": 1.03,
+    "diverged": false
+  },
+  "LeadOnly0.3": {
+    "best_lr": 0.03,
+    "val": 1.776,
+    "best_val": 1.776,
+    "val_hist": [
+      2.0829,
+      1.9107,
+      1.776
+    ],
+    "ms_per_step": 679.75,
+    "opt_ms_per_step": 183.09,
+    "mem_ratio": 2.0,
+    "diverged": false
+  },
+  "EoSLead_JL16": {
+    "best_lr": 0.015,
+    "val": 1.7682,
+    "best_val": 1.7682,
+    "val_hist": [
+      2.0819,
+      1.8948,
+      1.7682
+    ],
+    "ms_per_step": 610.77,
+    "opt_ms_per_step": 175.72,
+    "mem_ratio": 2.26,
+    "diverged": false
+  },
+  "EoSLeadNor_JL16": {
+    "best_lr": 0.015,
+    "val": 1.7592,
+    "best_val": 1.7592,
+    "val_hist": [
+      2.0712,
+      1.9002,
+      1.7592
+    ],
+    "ms_per_step": 682.14,
+    "opt_ms_per_step": 197.63,
+    "mem_ratio": 2.27,
+    "diverged": false
+  },
+  "EoSLead0.5_JL16": {
+    "best_lr": 0.015,
+    "val": 1.7597,
+    "best_val": 1.7597,
+    "val_hist": [
+      2.0697,
+      1.9006,
+      1.7597
+    ],
+    "ms_per_step": 734.03,
+    "opt_ms_per_step": 215.51,
+    "mem_ratio": 2.27,
+    "diverged": false
+  }
+}

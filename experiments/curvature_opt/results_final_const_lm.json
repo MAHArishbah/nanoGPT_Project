@@ -1,0 +1,87 @@
+{
+  "Muon_b0.85": {
+    "lr": 0.015,
+    "mean_val": 1.8401,
+    "std_val": 0.0064,
+    "seed_vals": [
+      1.8465,
+      1.8337
+    ],
+    "mean_hist": [
+      2.0667,
+      1.9119,
+      1.8401
+    ],
+    "ms_per_step": 272.8,
+    "opt_ms_per_step": 66.2,
+    "mem_ratio": 1.02
+  },
+  "NorMuon_b0.85": {
+    "lr": 0.015,
+    "mean_val": 1.8243,
+    "std_val": 0.0026,
+    "seed_vals": [
+      1.827,
+      1.8217
+    ],
+    "mean_hist": [
+      2.0679,
+      1.9021,
+      1.8243
+    ],
+    "ms_per_step": 275.9,
+    "opt_ms_per_step": 73.5,
+    "mem_ratio": 1.03
+  },
+  "CoherEoS_b85": {
+    "lr": 0.015,
+    "mean_val": 1.8254,
+    "std_val": 0.0051,
+    "seed_vals": [
+      1.8305,
+      1.8203
+    ],
+    "mean_hist": [
+      2.0594,
+      1.9036,
+      1.8254
+    ],
+    "ms_per_step": 372.9,
+    "opt_ms_per_step": 148.1,
+    "mem_ratio": 4.08
+  },
+  "GGNMuon_p25": {
+    "lr": 0.015,
+    "mean_val": 1.8156,
+    "std_val": 0.0025,
+    "seed_vals": [
+      1.8181,
+      1.8132
+    ],
+    "mean_hist": [
+      2.0492,
+      1.8879,
+      1.8156
+    ],
+    "ms_per_step": 370.5,
+    "opt_ms_per_step": 127.0,
+    "mem_ratio": 3.24
+  },
+  "SpikedGGN_r16": {
+    "lr": 0.015,
+    "mean_val": 1.8335,
+    "std_val": 0.003,
+    "seed_vals": [
+      1.8365,
+      1.8305
+    ],
+    "mean_hist": [
+      2.0553,
+      1.901,
+      1.8335
+    ],
+    "ms_per_step": 299.5,
+    "opt_ms_per_step": 104.0,
+    "mem_ratio": 2.24
+  }
+}

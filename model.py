@@ -43,6 +43,12 @@ class GPTConfig:
     moe_balance: str = "aux_loss"  # 'aux_loss' (Switch load-balancing loss) or 'aux_free'
                                    # (DeepSeek-V3: per-expert selection bias, updated every optimizer step)
     moe_router: str = "softmax"  # router scores: 'softmax' (current) or 'sigmoid' (DeepSeek-V3 / my stack_exp.py prototype)
+    moe_dense_layers: int = 0  # the first k blocks use a dense SwiGLU MLP instead of MoE
+                               # (DeepSeek-V3 first_k_dense; stack_exp.py prototype: layer 0 dense)
+    moe_router_center: bool = False  # sigmoid router only: subtract each token's mean logit
+                                     # (over experts) before the sigmoid
+    moe_aux_sigmoid_p: bool = False  # sigmoid router only: lb_loss uses normalised sigmoid
+                                     # scores s / sum(s) for P_e (DeepSeek-V3), not softmax
     moe_aux_loss_coef: float = 0.01  # weight of the load-balancing loss (Switch Transformer)
     moe_z_loss_coef: float = 0.001  # weight of the router z-loss (ST-MoE), keeps router logits small
     # looped transformer (additive re-injection, run6_ablation.py --loop add)
@@ -331,12 +337,18 @@ class MoEMLP(nn.Module):
             raise ValueError(f"unknown moe_router {config.moe_router!r}, use 'softmax' or 'sigmoid'")
         if config.moe_router == "sigmoid" and config.moe_balance != "aux_free":
             raise ValueError("moe_router='sigmoid' requires moe_balance='aux_free'")
+        if config.moe_router_center and config.moe_router != "sigmoid":
+            raise ValueError("moe_router_center=True requires moe_router='sigmoid'")
+        if config.moe_aux_sigmoid_p and config.moe_router != "sigmoid":
+            raise ValueError("moe_aux_sigmoid_p=True requires moe_router='sigmoid'")
         self.n_expert = config.n_expert
         self.top_k = config.n_expert_active
         self.capacity_factor = config.capacity_factor
         self.n_shared = config.moe_shared_experts
         self.moe_balance = config.moe_balance
         self.moe_router = config.moe_router
+        self.router_center = config.moe_router_center
+        self.aux_sigmoid_p = config.moe_aux_sigmoid_p
         hidden = moe_hidden_size(config)
         self.router = nn.Linear(config.n_embd, config.n_expert, bias=False)
         if self.moe_balance == "aux_free":
@@ -361,6 +373,9 @@ class MoEMLP(nn.Module):
 
         # routing in float32: softmax / top-k on bf16 logits makes the choices noisy
         logits = F.linear(xf.float(), self.router.weight.float())  # (N, E)
+        if self.router_center:
+            # per-token centring: a common shift of all logits no longer changes the scores
+            logits = logits - logits.mean(dim=-1, keepdim=True)
         # probs = logits.softmax(dim=-1)
         # # top_w, top_i = probs.topk(k, dim=-1)  # (N, k) weights and expert ids
         # # top_w = top_w / top_w.sum(dim=-1, keepdim=True)  # the k chosen experts' weights sum to 1
@@ -431,7 +446,12 @@ class MoEMLP(nn.Module):
         onehot_f = onehot.float()
         # f = onehot.float().mean(dim=0)
         f = onehot_f.mean(dim=0)
-        P = probs.mean(dim=0)
+        # P = probs.mean(dim=0)
+        if self.aux_sigmoid_p:
+            # DeepSeek-V3: normalised sigmoid scores s / sum(s) for P_e
+            P = (scores / (scores.sum(dim=-1, keepdim=True) + 1e-9)).mean(dim=0)
+        else:
+            P = probs.mean(dim=0)
         lb_loss = E * (f * P).sum()
         z_loss = torch.logsumexp(logits, dim=-1).square().mean()  # router z-loss (ST-MoE)
         drop_frac = 1.0 - keep.float().mean()
@@ -464,8 +484,15 @@ class Block(nn.Module):
         self.ln_1 = make_norm(config=config)
         self.attn = CausalSelfAttention(config, layer_idx=layer_idx)
         self.ln_2 = make_norm(config=config)
-        self.mlp = make_mlp(config)
-        self.is_moe = config.mlp == "moe"
+        # self.mlp = make_mlp(config)
+        # self.is_moe = config.mlp == "moe"
+        if config.mlp == "moe" and layer_idx < config.moe_dense_layers:
+            # dense SwiGLU block (default dense hidden size: 2752 at 1024d)
+            self.mlp = SwiGLUMLP(config)
+            self.is_moe = False
+        else:
+            self.mlp = make_mlp(config)
+            self.is_moe = config.mlp == "moe"
 
     # def forward(self, x,rope=None,kv_cache=None,layer=0):
     #     """Run x through attention (tokens communicate) then the MLP (each token computes)."""
@@ -506,6 +533,16 @@ class GPT(nn.Module):
             raise ValueError(f"unknown moe_router {config.moe_router!r}, use 'softmax' or 'sigmoid'")
         if config.moe_router == "sigmoid" and (config.mlp != "moe" or config.moe_balance != "aux_free"):
             raise ValueError("moe_router='sigmoid' requires mlp='moe' and moe_balance='aux_free'")
+        if not (0 <= config.moe_dense_layers < config.n_layer):
+            raise ValueError(
+                f"moe_dense_layers ({config.moe_dense_layers}) must satisfy 0 <= moe_dense_layers < n_layer ({config.n_layer})"
+            )
+        if config.moe_dense_layers > 0 and config.mlp != "moe":
+            raise ValueError("moe_dense_layers > 0 requires mlp='moe'")
+        if config.moe_router_center and (config.mlp != "moe" or config.moe_router != "sigmoid"):
+            raise ValueError("moe_router_center=True requires mlp='moe' and moe_router='sigmoid'")
+        if config.moe_aux_sigmoid_p and (config.mlp != "moe" or config.moe_router != "sigmoid"):
+            raise ValueError("moe_aux_sigmoid_p=True requires mlp='moe' and moe_router='sigmoid'")
         if config.loop not in ("none", "add"):
             raise ValueError(f"unknown loop {config.loop!r}, use 'none' or 'add'")
         if config.loop == "add":
@@ -518,6 +555,11 @@ class GPT(nn.Module):
                 raise ValueError(f"loop_recur ({config.loop_recur}) must be >= 1 when loop='add'")
             if config.loop_r_infer < 1:
                 raise ValueError(f"loop_r_infer ({config.loop_r_infer}) must be >= 1 when loop='add'")
+            if config.moe_dense_layers > config.loop_prelude:
+                raise ValueError(
+                    f"moe_dense_layers ({config.moe_dense_layers}) must be <= loop_prelude ({config.loop_prelude}) "
+                    f"when loop='add'"
+                )
 
         self.config = config
 
@@ -699,15 +741,21 @@ class GPT(nn.Module):
                 lb_loss, z_loss, drop_frac = (torch.stack(s).mean() for s in zip(*(a[:3] for a in aux)))
                 if self.config.loop == "none":
                     expert_load = torch.stack([a[3] for a in aux])  # (n_moe_layers, n_expert), not averaged
+                    drop_per_block = torch.stack([a[2] for a in aux])  # (n_moe_layers,)
                 else:
                     # sum load across all calls of each unique MoE layer (matches run6_ablation.py accumulation)
                     per_block = {}
+                    drop_by_block = {}
                     for u_idx, stats in zip(aux_block_ids, aux):
                         per_block[u_idx] = stats[3] if u_idx not in per_block else per_block[u_idx] + stats[3]
-                    expert_load = torch.stack([per_block[u] for u in sorted(per_block)])
+                        drop_by_block.setdefault(u_idx, []).append(stats[2])
+                    sorted_blocks = sorted(per_block)
+                    expert_load = torch.stack([per_block[u] for u in sorted_blocks])
+                    drop_per_block = torch.stack([torch.stack(drop_by_block[u]).mean() for u in sorted_blocks])
             else:
                 lb_loss = z_loss = drop_frac = torch.zeros((), device=device)
                 expert_load = None
+                drop_per_block = None
             # aux_loss = self.config.moe_aux_loss_coef * lb_loss + self.config.moe_z_loss_coef * z_loss
             # skip terms with 0.0 weight so 0 * inf can never produce NaN and 0 weights contribute zero grad
             aux_loss = torch.zeros((), device=device)
@@ -719,6 +767,8 @@ class GPT(nn.Module):
             out_aux = {"aux_loss": aux_loss, "lb_loss": lb_loss, "z_loss": z_loss, "drop_frac": drop_frac}
             if expert_load is not None:
                 out_aux["expert_load"] = expert_load
+            if drop_per_block is not None:
+                out_aux["drop_per_block"] = drop_per_block
             return logits, loss, out_aux
         return logits, loss
 

@@ -1,0 +1,52 @@
+=== arm NEW_G01: {'moe_dense_layers': 1, 'moe_router_center': True, 'moe_aux_sigmoid_p': True, 'moe_aux_loss_coef': 0.001, 'moe_bias_update_rate': 0.01, 'moe_bias_center': True} | steps 2000 | threads 4
+tokens per optimizer step: 4,096 = 2 grad accum steps x 1 process(es) x 8 sequences x 256 tokens
+train tokens: 40,000,000 | val tokens: 1,000,000
+1 epoch = 19531 micro-batches per process = 9765 optimizer steps; Total 2000 steps (50 warmup, schedule=wsd (decay from step 1600))
+initializing a new model from scratch
+number of parameters: 28.30M
+active parameters per token: 17.98M (moe16x2+1s)
+num Muon parameter tensors: 34, with 15,384,576 parameters
+num AdamW decayed parameter tensors: 6, with 12,898,304 parameters
+num AdamW non-decayed parameter tensors: 55, with 17,285 parameters
+using Muon + AdamW (fused AdamW: False)
+arch: 6L-256d-rmsnorm-moe16x2+1s-rope (qk_norm, value_residual, aux_free, sigmoid, router_center, d1, loop2x3x1) | optimizer: Muon + AdamW
+epoch 0 | step 0 | loss 10.8960 | lr 7.8431e-06 (warmup) | norm 2.8622 | dt 18263.44ms | tok/s 224 | mfu n/a | r 1 | lb 1.009 | drop 5.7% | drop max 6.9% (L4) | bias 0.012 | load max/mean 2.02
+epoch 0 | step 10 | loss 10.6937 | lr 8.6275e-05 (warmup) | norm 2.9734 | dt 13869.01ms | tok/s 295 | mfu 0.01% | r 2 | lb 1.008 | drop 2.8% | drop max 4.8% (L2) | bias 0.077 | load max/mean 1.69
+epoch 0 | step 20 | loss 10.1996 | lr 1.6471e-04 (warmup) | norm 1.6756 | dt 14646.74ms | tok/s 280 | mfu 0.01% | r 2 | lb 1.026 | drop 6.2% | drop max 9.6% (L2) | bias 0.167 | load max/mean 1.89
+epoch 0 | step 30 | loss 9.6368 | lr 2.4314e-04 (warmup) | norm 1.3157 | dt 18701.54ms | tok/s 219 | mfu 0.01% | r 4 | lb 1.014 | drop 20.2% | drop max 40.5% (L5) | bias 0.186 | load max/mean 4.76
+epoch 0 | step 40 | loss 8.9941 | lr 3.2157e-04 (warmup) | norm 1.3778 | dt 14826.14ms | tok/s 276 | mfu 0.01% | r 4 | lb 1.054 | drop 25.5% | drop max 32.1% (L5) | bias 0.211 | load max/mean 5.14
+epoch 0 | step 50 | loss 8.2881 | lr 4.0000e-04 (stable) | norm 1.3691 | dt 9317.81ms | tok/s 440 | mfu 0.01% | r 1 | lb 1.028 | drop 24.7% | drop max 48.4% (L5) | bias 0.251 | load max/mean 6.29
+epoch 0 | step 60 | loss 7.8116 | lr 4.0000e-04 (stable) | norm 1.0520 | dt 13742.12ms | tok/s 298 | mfu 0.01% | r 4 | lb 1.111 | drop 28.5% | drop max 33.8% (L4) | bias 0.276 | load max/mean 4.20
+epoch 0 | step 70 | loss 7.4703 | lr 4.0000e-04 (stable) | norm 0.6623 | dt 20149.39ms | tok/s 203 | mfu 0.01% | r 4 | lb 1.031 | drop 18.1% | drop max 23.6% (L5) | bias 0.320 | load max/mean 3.10
+epoch 0 | step 80 | loss 7.3587 | lr 4.0000e-04 (stable) | norm 0.6188 | dt 10489.64ms | tok/s 390 | mfu 0.01% | r 1 | lb 1.005 | drop 10.9% | drop max 16.6% (L3) | bias 0.316 | load max/mean 2.37
+epoch 0 | step 90 | loss 7.2115 | lr 4.0000e-04 (stable) | norm 0.4870 | dt 12784.35ms | tok/s 320 | mfu 0.01% | r 3 | lb 1.001 | drop 7.5% | drop max 10.8% (L5) | bias 0.311 | load max/mean 2.32
+step 100 eval: train loss 7.1055, val loss 7.2155 (best inf at step -1)
+router L 1 pre  | logit_mean -0.02 std 0.46 sat 0.0% | s 0.50 top1 0.72 sens 0.24 | marg 0.039 <2g 28.7% | bmarg 0.013 <2g 67.9% | load 2.05/0.30 | capdrop 10.7% (1st 0.0%) | bias spread 0.360
+router L 2 rec  | logit_mean +0.09 std 0.63 sat 0.0% | s 0.50 top1 0.82 sens 0.23 | marg 0.026 <2g 40.4% | bmarg 0.009 <2g 77.0% | load 1.97/0.33 | capdrop 6.9% (1st 1.0%) | bias spread 0.540
+router L 3 rec  | logit_mean -0.00 std 0.60 sat 0.0% | s 0.50 top1 0.77 sens 0.23 | marg 0.034 <2g 31.2% | bmarg 0.009 <2g 75.1% | load 1.91/0.48 | capdrop 11.1% (1st 0.8%) | bias spread 0.460
+router L 4 rec  | logit_mean -0.02 std 0.68 sat 0.0% | s 0.50 top1 0.79 sens 0.23 | marg 0.027 <2g 38.3% | bmarg 0.009 <2g 78.2% | load 1.60/0.41 | capdrop 3.7% (1st 0.0%) | bias spread 0.540
+router L 5 coda | logit_mean -0.06 std 0.44 sat 0.0% | s 0.50 top1 0.70 sens 0.24 | marg 0.017 <2g 56.2% | bmarg 0.008 <2g 81.7% | load 1.80/0.42 | capdrop 6.9% (1st 0.0%) | bias spread 0.360
+router worst | min mean_s 0.50 (L2) | min marg 0.017 (L5) | min bmarg 0.008 (L5) | max <2g 56.2% (L5) | max load 2.05 (L1) | max capdrop 11.1% (L3)
+epoch 0 | step 100 | loss 7.2536 | lr 4.0000e-04 (stable) | norm 0.5173 | dt 13249.41ms | tok/s 309 | mfu 0.01% | r 4 | lb 0.986 | drop 8.9% | drop max 11.3% (L3) | bias 0.326 | load max/mean 2.12
+epoch 0 | step 110 | loss 7.1805 | lr 4.0000e-04 (stable) | norm 0.4798 | dt 13470.04ms | tok/s 304 | mfu 0.01% | r 3 | lb 0.991 | drop 5.2% | drop max 6.8% (L5) | bias 0.364 | load max/mean 1.93
+epoch 0 | step 120 | loss 6.8129 | lr 4.0000e-04 (stable) | norm 0.4619 | dt 10742.14ms | tok/s 381 | mfu 0.01% | r 1 | lb 1.044 | drop 8.5% | drop max 13.6% (L5) | bias 0.376 | load max/mean 2.53
+epoch 0 | step 130 | loss 6.9956 | lr 4.0000e-04 (stable) | norm 0.4491 | dt 10165.72ms | tok/s 403 | mfu 0.01% | r 1 | lb 1.028 | drop 5.6% | drop max 9.3% (L5) | bias 0.399 | load max/mean 1.81
+epoch 0 | step 140 | loss 6.9371 | lr 4.0000e-04 (stable) | norm 0.5031 | dt 11845.51ms | tok/s 346 | mfu 0.01% | r 2 | lb 0.991 | drop 6.2% | drop max 8.1% (L4) | bias 0.407 | load max/mean 2.26
+epoch 0 | step 150 | loss 7.0060 | lr 4.0000e-04 (stable) | norm 0.4819 | dt 11843.27ms | tok/s 346 | mfu 0.01% | r 2 | lb 1.013 | drop 4.2% | drop max 5.1% (L5) | bias 0.401 | load max/mean 1.84
+epoch 0 | step 160 | loss 7.0817 | lr 4.0000e-04 (stable) | norm 0.4436 | dt 11708.20ms | tok/s 350 | mfu 0.01% | r 2 | lb 0.983 | drop 7.1% | drop max 9.9% (L2) | bias 0.407 | load max/mean 2.09
+epoch 0 | step 170 | loss 6.7937 | lr 4.0000e-04 (stable) | norm 0.4236 | dt 12680.72ms | tok/s 323 | mfu 0.01% | r 3 | lb 1.022 | drop 2.1% | drop max 3.6% (L2) | bias 0.397 | load max/mean 1.62
+epoch 0 | step 180 | loss 6.7833 | lr 4.0000e-04 (stable) | norm 0.4420 | dt 13056.88ms | tok/s 314 | mfu 0.01% | r 2 | lb 1.009 | drop 2.4% | drop max 3.8% (L3) | bias 0.405 | load max/mean 1.52
+epoch 0 | step 190 | loss 6.6078 | lr 4.0000e-04 (stable) | norm 0.4398 | dt 9797.14ms | tok/s 418 | mfu 0.01% | r 1 | lb 1.008 | drop 1.0% | drop max 1.3% (L3) | bias 0.396 | load max/mean 1.38
+step 200 eval: train loss 6.6313, val loss 6.6899 (best inf at step -1)
+router L 1 pre  | logit_mean -0.05 std 0.42 sat 0.0% | s 0.50 top1 0.69 sens 0.24 | marg 0.023 <2g 44.1% | bmarg 0.016 <2g 57.6% | load 1.41/0.56 | capdrop 2.1% (1st 0.0%) | bias spread 0.240
+router L 2 rec  | logit_mean +0.10 std 0.80 sat 0.0% | s 0.49 top1 0.89 sens 0.22 | marg 0.062 <2g 16.6% | bmarg 0.015 <2g 60.4% | load 1.66/0.46 | capdrop 5.3% (1st 0.0%) | bias spread 0.660
+router L 3 rec  | logit_mean +0.00 std 0.68 sat 0.0% | s 0.50 top1 0.78 sens 0.23 | marg 0.029 <2g 36.9% | bmarg 0.013 <2g 63.1% | load 1.60/0.44 | capdrop 4.2% (1st 0.0%) | bias spread 0.480
+router L 4 rec  | logit_mean -0.13 std 0.55 sat 0.0% | s 0.50 top1 0.74 sens 0.23 | marg 0.032 <2g 34.6% | bmarg 0.017 <2g 56.1% | load 1.50/0.54 | capdrop 3.0% (1st 0.0%) | bias spread 0.360
+router L 5 coda | logit_mean -0.08 std 0.50 sat 0.0% | s 0.50 top1 0.74 sens 0.24 | marg 0.042 <2g 28.3% | bmarg 0.016 <2g 58.2% | load 1.79/0.51 | capdrop 5.5% (1st 0.0%) | bias spread 0.280
+router worst | min mean_s 0.49 (L2) | min marg 0.023 (L1) | min bmarg 0.013 (L3) | max <2g 44.1% (L1) | max load 1.79 (L5) | max capdrop 5.5% (L5)
+epoch 0 | step 200 | loss 6.5919 | lr 4.0000e-04 (stable) | norm 0.4394 | dt 13565.65ms | tok/s 302 | mfu 0.01% | r 2 | lb 1.012 | drop 1.9% | drop max 5.0% (L2) | bias 0.364 | load max/mean 1.62
+epoch 0 | step 210 | loss 6.8965 | lr 4.0000e-04 (stable) | norm 0.4548 | dt 11832.59ms | tok/s 346 | mfu 0.01% | r 3 | lb 1.001 | drop 6.4% | drop max 9.4% (L2) | bias 0.351 | load max/mean 2.28
+epoch 0 | step 220 | loss 6.6691 | lr 4.0000e-04 (stable) | norm 0.4570 | dt 20804.73ms | tok/s 197 | mfu 0.01% | r 4 | lb 0.986 | drop 2.5% | drop max 5.2% (L3) | bias 0.311 | load max/mean 1.95
+epoch 0 | step 230 | loss 6.5850 | lr 4.0000e-04 (stable) | norm 0.4604 | dt 20930.38ms | tok/s 196 | mfu 0.01% | r 2 | lb 0.995 | drop 3.0% | drop max 4.2% (L4) | bias 0.308 | load max/mean 1.71
+epoch 0 | step 240 | loss 6.6388 | lr 4.0000e-04 (stable) | norm 0.4499 | dt 36094.36ms | tok/s 113 | mfu 0.01% | r 3 | lb 0.996 | drop 2.0% | drop max 3.1% (L2) | bias 0.322 | load max/mean 1.56
+epoch 0 | step 250 | loss 6.5436 | lr 4.0000e-04 (stable) | norm 0.4289 | dt 45157.37ms | tok/s 91 | mfu 0.01% | r 3 | lb 0.997 | drop 1.5% | drop max 2.2% (L4) | bias 0.307 | load max/mean 1.57

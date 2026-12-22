@@ -1,0 +1,220 @@
+{
+  "128": {
+    "AdamW": {
+      "mem_ratio": 2.0,
+      "opt_ms": 5.96,
+      "param_MB": 1.0,
+      "state_MB": 2.0
+    },
+    "Muon": {
+      "mem_ratio": 1.0,
+      "opt_ms": 53.18,
+      "param_MB": 1.0,
+      "state_MB": 1.0
+    },
+    "NorMuon": {
+      "mem_ratio": 1.006,
+      "opt_ms": 39.79,
+      "param_MB": 1.0,
+      "state_MB": 1.01
+    },
+    "Shampoo": {
+      "mem_ratio": 9.375,
+      "opt_ms": 27.16,
+      "param_MB": 1.0,
+      "state_MB": 9.38
+    },
+    "PolarGGN": {
+      "mem_ratio": 8.375,
+      "opt_ms": 51.11,
+      "param_MB": 1.0,
+      "state_MB": 8.38
+    },
+    "GGNMuon_Scal": {
+      "mem_ratio": 2.674,
+      "opt_ms": 112.77,
+      "param_MB": 1.0,
+      "state_MB": 2.67
+    },
+    "SpikedGGN_r16": {
+      "mem_ratio": 1.841,
+      "opt_ms": 92.43,
+      "param_MB": 1.0,
+      "state_MB": 1.84
+    },
+    "SpikedGGN_Pure": {
+      "mem_ratio": 1.554,
+      "opt_ms": 73.58,
+      "param_MB": 1.0,
+      "state_MB": 1.55
+    },
+    "CurvionFast": {
+      "mem_ratio": 2.241,
+      "opt_ms": 56.89,
+      "param_MB": 1.0,
+      "state_MB": 2.24
+    }
+  },
+  "256": {
+    "AdamW": {
+      "mem_ratio": 2.0,
+      "opt_ms": 14.52,
+      "param_MB": 4.0,
+      "state_MB": 8.0
+    },
+    "Muon": {
+      "mem_ratio": 1.0,
+      "opt_ms": 251.29,
+      "param_MB": 4.0,
+      "state_MB": 4.0
+    },
+    "NorMuon": {
+      "mem_ratio": 1.003,
+      "opt_ms": 259.34,
+      "param_MB": 4.0,
+      "state_MB": 4.01
+    },
+    "Shampoo": {
+      "mem_ratio": 9.375,
+      "opt_ms": 139.8,
+      "param_MB": 4.0,
+      "state_MB": 37.5
+    },
+    "PolarGGN": {
+      "mem_ratio": 8.375,
+      "opt_ms": 301.69,
+      "param_MB": 4.0,
+      "state_MB": 33.5
+    },
+    "GGNMuon_Scal": {
+      "mem_ratio": 2.525,
+      "opt_ms": 289.39,
+      "param_MB": 4.0,
+      "state_MB": 10.1
+    },
+    "SpikedGGN_r16": {
+      "mem_ratio": 1.417,
+      "opt_ms": 264.69,
+      "param_MB": 4.0,
+      "state_MB": 5.67
+    },
+    "SpikedGGN_Pure": {
+      "mem_ratio": 1.273,
+      "opt_ms": 260.64,
+      "param_MB": 4.0,
+      "state_MB": 5.09
+    },
+    "CurvionFast": {
+      "mem_ratio": 2.12,
+      "opt_ms": 261.57,
+      "param_MB": 4.0,
+      "state_MB": 8.48
+    }
+  },
+  "512": {
+    "AdamW": {
+      "mem_ratio": 2.0,
+      "opt_ms": 37.65,
+      "param_MB": 16.0,
+      "state_MB": 32.0
+    },
+    "Muon": {
+      "mem_ratio": 1.0,
+      "opt_ms": 1802.82,
+      "param_MB": 16.0,
+      "state_MB": 16.0
+    },
+    "NorMuon": {
+      "mem_ratio": 1.002,
+      "opt_ms": 1916.04,
+      "param_MB": 16.0,
+      "state_MB": 16.03
+    },
+    "Shampoo": {
+      "mem_ratio": 9.375,
+      "opt_ms": 1117.16,
+      "param_MB": 16.0,
+      "state_MB": 150.0
+    },
+    "PolarGGN": {
+      "mem_ratio": 8.375,
+      "opt_ms": 2267.12,
+      "param_MB": 16.0,
+      "state_MB": 134.0
+    },
+    "GGNMuon_Scal": {
+      "mem_ratio": 2.45,
+      "opt_ms": 2232.32,
+      "param_MB": 16.0,
+      "state_MB": 39.2
+    },
+    "SpikedGGN_r16": {
+      "mem_ratio": 1.208,
+      "opt_ms": 2262.27,
+      "param_MB": 16.0,
+      "state_MB": 19.32
+    },
+    "SpikedGGN_Pure": {
+      "mem_ratio": 1.136,
+      "opt_ms": 1820.23,
+      "param_MB": 16.0,
+      "state_MB": 18.17
+    },
+    "CurvionFast": {
+      "mem_ratio": 2.06,
+      "opt_ms": 1859.82,
+      "param_MB": 16.0,
+      "state_MB": 32.96
+    }
+  },
+  "1024": {
+    "AdamW": {
+      "mem_ratio": 2.0,
+      "opt_ms": 162.26,
+      "param_MB": 64.0,
+      "state_MB": 128.0
+    },
+    "Muon": {
+      "mem_ratio": 1.0,
+      "opt_ms": 13982.83,
+      "param_MB": 64.0,
+      "state_MB": 64.0
+    },
+    "NorMuon": {
+      "mem_ratio": 1.001,
+      "opt_ms": 16845.05,
+      "param_MB": 64.0,
+      "state_MB": 64.05
+    },
+    "Shampoo": {
+      "skipped": "O(d^3) / O(16d^2) prohibitive at d=1024"
+    },
+    "PolarGGN": {
+      "skipped": "O(d^3) / O(16d^2) prohibitive at d=1024"
+    },
+    "GGNMuon_Scal": {
+      "mem_ratio": 2.412,
+      "opt_ms": 13868.71,
+      "param_MB": 64.0,
+      "state_MB": 154.39
+    },
+    "SpikedGGN_r16": {
+      "mem_ratio": 1.104,
+      "opt_ms": 17802.2,
+      "param_MB": 64.0,
+      "state_MB": 70.63
+    },
+    "SpikedGGN_Pure": {
+      "mem_ratio": 1.068,
+      "opt_ms": 13661.56,
+      "param_MB": 64.0,
+      "state_MB": 68.33
+    },
+    "CurvionFast": {
+      "mem_ratio": 2.03,
+      "opt_ms": 13576.85,
+      "param_MB": 64.0,
+      "state_MB": 129.93
+    }
+  }
+}

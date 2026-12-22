@@ -1,0 +1,223 @@
+{
+  "arm": "muon",
+  "ok": true,
+  "args": {
+    "arm": "muon",
+    "steps": 2000,
+    "seed": 1337,
+    "n_layer": 6,
+    "n_head": 4,
+    "n_embd": 96,
+    "n_expert": 8,
+    "block_size": 96,
+    "batch_size": 8,
+    "dropout": 0.05,
+    "lr": 0.001,
+    "muon_lr": 0.02,
+    "ggn_beta1": 0.85,
+    "muon_beta1": 0.95,
+    "weight_decay": 0.1,
+    "muon_wd": 0.01,
+    "bias_gamma": 0.01,
+    "log_interval": 100,
+    "eval_interval": 200,
+    "eval_batches": 16,
+    "threads": 1
+  },
+  "n_params": 1228421,
+  "n_active": 675461,
+  "total_tokens": 1536000,
+  "wall_s": 1315.34,
+  "avg_ms_per_step": 657.7,
+  "final_val_r2": 1.56778,
+  "final_val_r4": 1.56764,
+  "final_acc_r2": 0.52791,
+  "best_val_r2": 1.56778,
+  "best_step": 2000,
+  "curve": [
+    {
+      "step": 0,
+      "phase": "init",
+      "val_loss_r2": 4.27771,
+      "val_loss_r4": 4.27764,
+      "val_by_r": {
+        "1": 4.27773,
+        "2": 4.27771,
+        "4": 4.27764
+      },
+      "acc_r2": 0.0223,
+      "elapsed_s": 0.0
+    },
+    {
+      "step": 200,
+      "phase": "stable",
+      "val_loss_r2": 2.08929,
+      "val_loss_r4": 2.08951,
+      "val_by_r": {
+        "1": 2.09217,
+        "2": 2.08929,
+        "4": 2.08951
+      },
+      "acc_r2": 0.40348,
+      "acc_r4": 0.40397,
+      "router_worst_load": 1.448,
+      "router_worst_drop_pct": 2.47,
+      "router_min_s": 0.499,
+      "elapsed_s": 135.08
+    },
+    {
+      "step": 400,
+      "phase": "stable",
+      "val_loss_r2": 1.90044,
+      "val_loss_r4": 1.90034,
+      "val_by_r": {
+        "1": 1.90128,
+        "2": 1.90044,
+        "4": 1.90034
+      },
+      "acc_r2": 0.44027,
+      "acc_r4": 0.44027,
+      "router_worst_load": 1.318,
+      "router_worst_drop_pct": 0.85,
+      "router_min_s": 0.498,
+      "elapsed_s": 257.53
+    },
+    {
+      "step": 600,
+      "phase": "stable",
+      "val_loss_r2": 1.80085,
+      "val_loss_r4": 1.80076,
+      "val_by_r": {
+        "1": 1.80187,
+        "2": 1.80085,
+        "4": 1.80076
+      },
+      "acc_r2": 0.46802,
+      "acc_r4": 0.46794,
+      "router_worst_load": 1.542,
+      "router_worst_drop_pct": 3.65,
+      "router_min_s": 0.497,
+      "elapsed_s": 381.29
+    },
+    {
+      "step": 800,
+      "phase": "stable",
+      "val_loss_r2": 1.75357,
+      "val_loss_r4": 1.75349,
+      "val_by_r": {
+        "1": 1.75364,
+        "2": 1.75357,
+        "4": 1.75349
+      },
+      "acc_r2": 0.47843,
+      "acc_r4": 0.47876,
+      "router_worst_load": 1.229,
+      "router_worst_drop_pct": 0.0,
+      "router_min_s": 0.496,
+      "elapsed_s": 504.85
+    },
+    {
+      "step": 1000,
+      "phase": "stable",
+      "val_loss_r2": 1.71893,
+      "val_loss_r4": 1.71883,
+      "val_by_r": {
+        "1": 1.72061,
+        "2": 1.71893,
+        "4": 1.71883
+      },
+      "acc_r2": 0.4821,
+      "acc_r4": 0.48242,
+      "router_worst_load": 1.271,
+      "router_worst_drop_pct": 0.26,
+      "router_min_s": 0.494,
+      "elapsed_s": 657.55
+    },
+    {
+      "step": 1200,
+      "phase": "stable",
+      "val_loss_r2": 1.69153,
+      "val_loss_r4": 1.69135,
+      "val_by_r": {
+        "1": 1.69233,
+        "2": 1.69153,
+        "4": 1.69135
+      },
+      "acc_r2": 0.49227,
+      "acc_r4": 0.49235,
+      "router_worst_load": 1.344,
+      "router_worst_drop_pct": 1.17,
+      "router_min_s": 0.494,
+      "elapsed_s": 784.57
+    },
+    {
+      "step": 1400,
+      "phase": "stable",
+      "val_loss_r2": 1.67307,
+      "val_loss_r4": 1.67279,
+      "val_by_r": {
+        "1": 1.67339,
+        "2": 1.67307,
+        "4": 1.67279
+      },
+      "acc_r2": 0.50033,
+      "acc_r4": 0.50041,
+      "router_worst_load": 1.24,
+      "router_worst_drop_pct": 0.0,
+      "router_min_s": 0.491,
+      "elapsed_s": 920.12
+    },
+    {
+      "step": 1600,
+      "phase": "stable",
+      "val_loss_r2": 1.65791,
+      "val_loss_r4": 1.65792,
+      "val_by_r": {
+        "1": 1.66009,
+        "2": 1.65791,
+        "4": 1.65792
+      },
+      "acc_r2": 0.50171,
+      "acc_r4": 0.50155,
+      "router_worst_load": 1.151,
+      "router_worst_drop_pct": 0.0,
+      "router_min_s": 0.492,
+      "elapsed_s": 1052.04
+    },
+    {
+      "step": 1800,
+      "phase": "decay",
+      "val_loss_r2": 1.60927,
+      "val_loss_r4": 1.60941,
+      "val_by_r": {
+        "1": 1.60981,
+        "2": 1.60927,
+        "4": 1.60941
+      },
+      "acc_r2": 0.51782,
+      "acc_r4": 0.51782,
+      "router_worst_load": 1.198,
+      "router_worst_drop_pct": 0.0,
+      "router_min_s": 0.491,
+      "elapsed_s": 1182.03
+    },
+    {
+      "step": 2000,
+      "phase": "decay",
+      "val_loss_r2": 1.56778,
+      "val_loss_r4": 1.56764,
+      "val_by_r": {
+        "1": 1.56845,
+        "2": 1.56778,
+        "4": 1.56764
+      },
+      "acc_r2": 0.52791,
+      "acc_r4": 0.52824,
+      "router_worst_load": 1.25,
+      "router_worst_drop_pct": 0.0,
+      "router_min_s": 0.491,
+      "elapsed_s": 1309.81
+    }
+  ],
+  "sample": "KING:\nHer, in the good foolsly being. Tit were what\nthis behold the his prince wound a good man from\nA that make the pity. Now to his ashes,\nAnd tempt your master, on the good head,\nThose fair that is not a"
+}

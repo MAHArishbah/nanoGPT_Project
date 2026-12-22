@@ -1,0 +1,377 @@
+=== arm OLD: {'moe_dense_layers': 0, 'moe_router_center': False, 'moe_aux_sigmoid_p': False, 'moe_aux_loss_coef': 0.0, 'moe_bias_update_rate': 0.01, 'moe_bias_center': False} | steps 2000 | threads 4
+tokens per optimizer step: 4,096 = 2 grad accum steps x 1 process(es) x 8 sequences x 256 tokens
+train tokens: 40,000,000 | val tokens: 1,000,000
+1 epoch = 19531 micro-batches per process = 9765 optimizer steps; Total 2000 steps (50 warmup, schedule=wsd (decay from step 1600))
+initializing a new model from scratch
+number of parameters: 30.42M
+active parameters per token: 18.03M (moe16x2+1s)
+num Muon parameter tensors: 36, with 17,498,112 parameters
+num AdamW decayed parameter tensors: 7, with 12,902,400 parameters
+num AdamW non-decayed parameter tensors: 55, with 16,645 parameters
+using Muon + AdamW (fused AdamW: False)
+arch: 6L-256d-rmsnorm-moe16x2+1s-rope (qk_norm, value_residual, aux_free, sigmoid, loop2x3x1) | optimizer: Muon + AdamW
+epoch 0 | step 0 | loss 10.8829 | lr 7.8431e-06 (warmup) | norm 2.9077 | dt 13057.92ms | tok/s 314 | mfu n/a | r 1 | lb 1.021 | drop 6.5% | drop max 9.2% (L5) | bias 0.010 | load max/mean 1.97
+epoch 0 | step 10 | loss 10.6797 | lr 8.6275e-05 (warmup) | norm 2.9062 | dt 13474.25ms | tok/s 304 | mfu 0.01% | r 2 | lb 1.012 | drop 1.5% | drop max 2.4% (L1) | bias 0.070 | load max/mean 1.56
+epoch 0 | step 20 | loss 10.1861 | lr 1.6471e-04 (warmup) | norm 1.6711 | dt 9559.13ms | tok/s 428 | mfu 0.01% | r 2 | lb 1.042 | drop 4.5% | drop max 7.5% (L3) | bias 0.150 | load max/mean 1.88
+epoch 0 | step 30 | loss 9.6543 | lr 2.4314e-04 (warmup) | norm 1.3236 | dt 10085.18ms | tok/s 406 | mfu 0.01% | r 4 | lb 1.087 | drop 22.5% | drop max 34.6% (L5) | bias 0.210 | load max/mean 4.25
+epoch 0 | step 40 | loss 8.9991 | lr 3.2157e-04 (warmup) | norm 1.3835 | dt 11460.53ms | tok/s 357 | mfu 0.01% | r 4 | lb 1.066 | drop 23.9% | drop max 37.7% (L5) | bias 0.230 | load max/mean 3.66
+epoch 0 | step 50 | loss 8.2870 | lr 4.0000e-04 (stable) | norm 1.3834 | dt 10029.99ms | tok/s 408 | mfu 0.01% | r 1 | lb 1.081 | drop 24.7% | drop max 41.0% (L2) | bias 0.290 | load max/mean 5.45
+epoch 0 | step 60 | loss 7.8219 | lr 4.0000e-04 (stable) | norm 1.0931 | dt 13244.26ms | tok/s 309 | mfu 0.01% | r 4 | lb 1.237 | drop 26.8% | drop max 42.7% (L5) | bias 0.370 | load max/mean 5.77
+epoch 0 | step 70 | loss 7.4695 | lr 4.0000e-04 (stable) | norm 0.6826 | dt 11568.79ms | tok/s 354 | mfu 0.01% | r 4 | lb 1.353 | drop 18.7% | drop max 30.8% (L2) | bias 0.410 | load max/mean 5.07
+epoch 0 | step 80 | loss 7.3731 | lr 4.0000e-04 (stable) | norm 0.6461 | dt 9572.70ms | tok/s 428 | mfu 0.01% | r 1 | lb 0.996 | drop 9.7% | drop max 15.4% (L3) | bias 0.410 | load max/mean 2.97
+epoch 0 | step 90 | loss 7.2216 | lr 4.0000e-04 (stable) | norm 0.4989 | dt 12499.72ms | tok/s 328 | mfu 0.01% | r 3 | lb 0.945 | drop 8.2% | drop max 10.2% (L3) | bias 0.470 | load max/mean 2.07
+step 100 eval: train loss 7.1140, val loss 7.2184 (best inf at step -1)
+router L 0 pre  | logit_mean -0.08 std 0.34 sat 0.0% | s 0.48 top1 0.63 sens 0.24 | marg 0.017 <2g 54.7% | bmarg 0.015 <2g 60.7% | load 1.52/0.67 | capdrop 2.1% (1st 0.0%) | bias spread 0.150
+router L 1 pre  | logit_mean -0.05 std 0.40 sat 0.0% | s 0.49 top1 0.66 sens 0.24 | marg 0.017 <2g 54.8% | bmarg 0.014 <2g 63.6% | load 1.87/0.42 | capdrop 8.3% (1st 0.0%) | bias spread 0.210
+router L 2 rec  | logit_mean -0.41 std 0.84 sat 0.0% | s 0.40 top1 0.83 sens 0.21 | marg 0.111 <2g 9.2% | bmarg 0.008 <2g 80.4% | load 1.61/0.33 | capdrop 6.3% (1st 0.0%) | bias spread 0.720
+router L 3 rec  | logit_mean -0.02 std 0.68 sat 0.0% | s 0.49 top1 0.77 sens 0.23 | marg 0.057 <2g 23.9% | bmarg 0.010 <2g 71.6% | load 2.19/0.17 | capdrop 14.8% (1st 0.0%) | bias spread 0.590
+router L 4 rec  | logit_mean -0.04 std 0.65 sat 0.0% | s 0.49 top1 0.76 sens 0.23 | marg 0.031 <2g 35.9% | bmarg 0.011 <2g 70.9% | load 1.77/0.29 | capdrop 5.1% (1st 0.0%) | bias spread 0.520
+router L 5 coda | logit_mean -0.23 std 0.69 sat 0.0% | s 0.45 top1 0.75 sens 0.22 | marg 0.049 <2g 25.0% | bmarg 0.009 <2g 74.1% | load 1.79/0.54 | capdrop 5.9% (1st 0.0%) | bias spread 0.640
+router worst | min mean_s 0.40 (L2) | min marg 0.017 (L0) | min bmarg 0.008 (L2) | max <2g 54.8% (L1) | max load 2.19 (L3) | max capdrop 14.8% (L3)
+epoch 0 | step 100 | loss 7.2548 | lr 4.0000e-04 (stable) | norm 0.5280 | dt 10680.09ms | tok/s 384 | mfu 0.01% | r 4 | lb 0.920 | drop 8.7% | drop max 13.3% (L3) | bias 0.510 | load max/mean 2.24
+epoch 0 | step 110 | loss 7.1963 | lr 4.0000e-04 (stable) | norm 0.4720 | dt 10064.49ms | tok/s 407 | mfu 0.02% | r 3 | lb 0.894 | drop 8.2% | drop max 12.5% (L5) | bias 0.530 | load max/mean 2.43
+epoch 0 | step 120 | loss 6.7887 | lr 4.0000e-04 (stable) | norm 0.4702 | dt 7371.22ms | tok/s 556 | mfu 0.02% | r 1 | lb 1.006 | drop 4.5% | drop max 9.7% (L2) | bias 0.550 | load max/mean 1.96
+epoch 0 | step 130 | loss 6.9926 | lr 4.0000e-04 (stable) | norm 0.4541 | dt 7419.50ms | tok/s 552 | mfu 0.02% | r 1 | lb 1.040 | drop 5.2% | drop max 6.9% (L3) | bias 0.550 | load max/mean 1.67
+epoch 0 | step 140 | loss 6.9268 | lr 4.0000e-04 (stable) | norm 0.4813 | dt 9879.93ms | tok/s 415 | mfu 0.02% | r 2 | lb 0.983 | drop 3.1% | drop max 5.6% (L5) | bias 0.550 | load max/mean 2.02
+epoch 0 | step 150 | loss 7.0200 | lr 4.0000e-04 (stable) | norm 0.5057 | dt 8155.36ms | tok/s 502 | mfu 0.02% | r 2 | lb 0.990 | drop 2.5% | drop max 4.2% (L0) | bias 0.550 | load max/mean 1.55
+epoch 0 | step 160 | loss 7.0692 | lr 4.0000e-04 (stable) | norm 0.4219 | dt 11290.86ms | tok/s 363 | mfu 0.02% | r 2 | lb 0.956 | drop 6.6% | drop max 9.3% (L3) | bias 0.550 | load max/mean 2.19
+epoch 0 | step 170 | loss 6.7968 | lr 4.0000e-04 (stable) | norm 0.4082 | dt 10976.67ms | tok/s 373 | mfu 0.02% | r 3 | lb 0.946 | drop 3.4% | drop max 5.1% (L2) | bias 0.570 | load max/mean 1.71
+epoch 0 | step 180 | loss 6.7776 | lr 4.0000e-04 (stable) | norm 0.4274 | dt 10748.83ms | tok/s 381 | mfu 0.02% | r 2 | lb 0.995 | drop 2.8% | drop max 4.1% (L3) | bias 0.550 | load max/mean 1.56
+epoch 0 | step 190 | loss 6.6130 | lr 4.0000e-04 (stable) | norm 0.4429 | dt 8588.98ms | tok/s 477 | mfu 0.02% | r 1 | lb 1.017 | drop 1.2% | drop max 2.6% (L3) | bias 0.570 | load max/mean 1.47
+step 200 eval: train loss 6.6416, val loss 6.6944 (best inf at step -1)
+router L 0 pre  | logit_mean +0.00 std 0.39 sat 0.0% | s 0.50 top1 0.69 sens 0.24 | marg 0.022 <2g 46.6% | bmarg 0.019 <2g 52.0% | load 1.44/0.64 | capdrop 2.4% (1st 0.0%) | bias spread 0.140
+router L 1 pre  | logit_mean -0.06 std 0.44 sat 0.0% | s 0.49 top1 0.70 sens 0.24 | marg 0.023 <2g 44.4% | bmarg 0.017 <2g 57.0% | load 1.85/0.51 | capdrop 4.3% (1st 0.0%) | bias spread 0.250
+router L 2 rec  | logit_mean -0.52 std 0.80 sat 0.0% | s 0.38 top1 0.81 sens 0.21 | marg 0.072 <2g 13.6% | bmarg 0.012 <2g 68.7% | load 1.81/0.42 | capdrop 6.1% (1st 0.0%) | bias spread 0.680
+router L 3 rec  | logit_mean -0.08 std 0.70 sat 0.0% | s 0.48 top1 0.79 sens 0.23 | marg 0.032 <2g 32.9% | bmarg 0.012 <2g 68.2% | load 1.51/0.46 | capdrop 3.0% (1st 0.0%) | bias spread 0.540
+router L 4 rec  | logit_mean -0.12 std 0.71 sat 0.0% | s 0.47 top1 0.81 sens 0.22 | marg 0.043 <2g 25.6% | bmarg 0.017 <2g 55.2% | load 1.65/0.57 | capdrop 4.5% (1st 0.0%) | bias spread 0.620
+router L 5 coda | logit_mean -0.27 std 0.63 sat 0.0% | s 0.44 top1 0.68 sens 0.23 | marg 0.025 <2g 41.4% | bmarg 0.019 <2g 52.2% | load 1.82/0.54 | capdrop 7.8% (1st 0.0%) | bias spread 0.510
+router worst | min mean_s 0.38 (L2) | min marg 0.022 (L0) | min bmarg 0.012 (L3) | max <2g 46.6% (L0) | max load 1.85 (L1) | max capdrop 7.8% (L5)
+epoch 0 | step 200 | loss 6.5838 | lr 4.0000e-04 (stable) | norm 0.4268 | dt 11569.73ms | tok/s 354 | mfu 0.02% | r 2 | lb 0.968 | drop 2.1% | drop max 3.1% (L2) | bias 0.590 | load max/mean 1.71
+epoch 0 | step 210 | loss 6.9022 | lr 4.0000e-04 (stable) | norm 0.4551 | dt 10723.38ms | tok/s 382 | mfu 0.02% | r 3 | lb 0.979 | drop 8.7% | drop max 13.3% (L2) | bias 0.590 | load max/mean 2.27
+epoch 0 | step 220 | loss 6.6722 | lr 4.0000e-04 (stable) | norm 0.4394 | dt 12761.38ms | tok/s 321 | mfu 0.02% | r 4 | lb 1.018 | drop 1.3% | drop max 2.6% (L2) | bias 0.600 | load max/mean 1.49
+epoch 0 | step 230 | loss 6.5979 | lr 4.0000e-04 (stable) | norm 0.4342 | dt 10502.02ms | tok/s 390 | mfu 0.02% | r 2 | lb 1.002 | drop 3.9% | drop max 6.9% (L4) | bias 0.600 | load max/mean 1.66
+epoch 0 | step 240 | loss 6.6378 | lr 4.0000e-04 (stable) | norm 0.4535 | dt 11505.83ms | tok/s 356 | mfu 0.02% | r 3 | lb 1.011 | drop 2.0% | drop max 3.0% (L3) | bias 0.600 | load max/mean 1.68
+epoch 0 | step 250 | loss 6.5394 | lr 4.0000e-04 (stable) | norm 0.4286 | dt 10379.50ms | tok/s 395 | mfu 0.02% | r 3 | lb 1.004 | drop 1.1% | drop max 2.7% (L5) | bias 0.620 | load max/mean 1.64
+epoch 0 | step 260 | loss 6.4066 | lr 4.0000e-04 (stable) | norm 0.4362 | dt 8257.73ms | tok/s 496 | mfu 0.02% | r 1 | lb 0.983 | drop 2.9% | drop max 7.0% (L2) | bias 0.600 | load max/mean 1.92
+epoch 0 | step 270 | loss 6.4469 | lr 4.0000e-04 (stable) | norm 0.4968 | dt 10343.93ms | tok/s 396 | mfu 0.02% | r 1 | lb 0.993 | drop 1.5% | drop max 2.0% (L2) | bias 0.620 | load max/mean 1.43
+epoch 0 | step 280 | loss 6.4498 | lr 4.0000e-04 (stable) | norm 0.4534 | dt 21087.38ms | tok/s 194 | mfu 0.02% | r 3 | lb 1.016 | drop 2.4% | drop max 4.4% (L4) | bias 0.640 | load max/mean 1.48
+epoch 0 | step 290 | loss 6.5098 | lr 4.0000e-04 (stable) | norm 0.4536 | dt 10118.76ms | tok/s 405 | mfu 0.02% | r 1 | lb 0.993 | drop 2.3% | drop max 4.0% (L2) | bias 0.620 | load max/mean 1.70
+step 300 eval: train loss 6.4172, val loss 6.4408 (best inf at step -1)
+router L 0 pre  | logit_mean -0.01 std 0.42 sat 0.0% | s 0.50 top1 0.70 sens 0.24 | marg 0.027 <2g 41.6% | bmarg 0.021 <2g 47.9% | load 1.65/0.61 | capdrop 3.5% (1st 0.0%) | bias spread 0.140
+router L 1 pre  | logit_mean -0.12 std 0.52 sat 0.0% | s 0.47 top1 0.71 sens 0.23 | marg 0.023 <2g 45.3% | bmarg 0.018 <2g 52.9% | load 1.54/0.57 | capdrop 2.9% (1st 0.0%) | bias spread 0.300
+router L 2 rec  | logit_mean -0.70 std 0.54 sat 0.0% | s 0.34 top1 0.64 sens 0.21 | marg 0.029 <2g 36.6% | bmarg 0.011 <2g 73.4% | load 1.39/0.41 | capdrop 1.9% (1st 0.0%) | bias spread 0.470
+router L 3 rec  | logit_mean -0.15 std 0.62 sat 0.0% | s 0.46 top1 0.78 sens 0.23 | marg 0.119 <2g 12.1% | bmarg 0.014 <2g 63.3% | load 2.62/0.35 | capdrop 10.7% (1st 0.0%) | bias spread 0.490
+router L 4 rec  | logit_mean -0.20 std 0.55 sat 0.0% | s 0.45 top1 0.71 sens 0.23 | marg 0.034 <2g 33.4% | bmarg 0.021 <2g 47.5% | load 1.94/0.36 | capdrop 5.1% (1st 0.0%) | bias spread 0.420
+router L 5 coda | logit_mean -0.31 std 0.66 sat 0.0% | s 0.43 top1 0.70 sens 0.22 | marg 0.031 <2g 35.4% | bmarg 0.024 <2g 44.6% | load 1.70/0.46 | capdrop 3.9% (1st 0.0%) | bias spread 0.500
+router worst | min mean_s 0.34 (L2) | min marg 0.023 (L1) | min bmarg 0.011 (L2) | max <2g 45.3% (L1) | max load 2.62 (L3) | max capdrop 10.7% (L3)
+epoch 0 | step 300 | loss 6.4994 | lr 4.0000e-04 (stable) | norm 0.4916 | dt 11484.56ms | tok/s 357 | mfu 0.02% | r 1 | lb 0.984 | drop 2.4% | drop max 2.9% (L2) | bias 0.640 | load max/mean 1.60
+epoch 0 | step 310 | loss 6.3563 | lr 4.0000e-04 (stable) | norm 0.4513 | dt 9698.02ms | tok/s 422 | mfu 0.02% | r 1 | lb 1.017 | drop 1.4% | drop max 2.2% (L5) | bias 0.640 | load max/mean 1.49
+epoch 0 | step 320 | loss 6.3775 | lr 4.0000e-04 (stable) | norm 0.4502 | dt 14344.13ms | tok/s 286 | mfu 0.01% | r 2 | lb 0.995 | drop 1.7% | drop max 2.7% (L4) | bias 0.640 | load max/mean 1.39
+epoch 0 | step 330 | loss 6.4021 | lr 4.0000e-04 (stable) | norm 0.5002 | dt 12552.88ms | tok/s 326 | mfu 0.01% | r 2 | lb 1.000 | drop 2.9% | drop max 5.0% (L2) | bias 0.660 | load max/mean 1.61
+epoch 0 | step 340 | loss 6.3919 | lr 4.0000e-04 (stable) | norm 0.4607 | dt 14072.76ms | tok/s 291 | mfu 0.01% | r 3 | lb 1.019 | drop 3.6% | drop max 6.5% (L3) | bias 0.640 | load max/mean 1.83
+epoch 0 | step 350 | loss 6.2543 | lr 4.0000e-04 (stable) | norm 0.4543 | dt 14850.29ms | tok/s 276 | mfu 0.01% | r 3 | lb 0.993 | drop 1.0% | drop max 1.7% (L3) | bias 0.620 | load max/mean 1.44
+epoch 0 | step 360 | loss 6.2681 | lr 4.0000e-04 (stable) | norm 0.4751 | dt 12765.80ms | tok/s 321 | mfu 0.01% | r 2 | lb 1.019 | drop 2.2% | drop max 3.1% (L3) | bias 0.620 | load max/mean 1.50
+epoch 0 | step 370 | loss 6.3226 | lr 4.0000e-04 (stable) | norm 0.4368 | dt 12948.35ms | tok/s 316 | mfu 0.01% | r 4 | lb 1.011 | drop 3.4% | drop max 5.7% (L2) | bias 0.640 | load max/mean 1.79
+epoch 0 | step 380 | loss 6.3170 | lr 4.0000e-04 (stable) | norm 0.4437 | dt 13940.95ms | tok/s 294 | mfu 0.01% | r 4 | lb 0.992 | drop 2.8% | drop max 6.8% (L2) | bias 0.620 | load max/mean 1.87
+epoch 0 | step 390 | loss 6.2751 | lr 4.0000e-04 (stable) | norm 0.4436 | dt 14293.79ms | tok/s 287 | mfu 0.01% | r 2 | lb 1.012 | drop 0.9% | drop max 1.4% (L3) | bias 0.600 | load max/mean 1.37
+step 400 eval: train loss 6.2713, val loss 6.2789 (best inf at step -1)
+router L 0 pre  | logit_mean -0.04 std 0.45 sat 0.0% | s 0.49 top1 0.70 sens 0.24 | marg 0.025 <2g 43.0% | bmarg 0.021 <2g 49.0% | load 1.59/0.79 | capdrop 2.9% (1st 0.0%) | bias spread 0.100
+router L 1 pre  | logit_mean -0.14 std 0.55 sat 0.0% | s 0.47 top1 0.72 sens 0.23 | marg 0.025 <2g 42.1% | bmarg 0.021 <2g 47.9% | load 1.39/0.68 | capdrop 0.9% (1st 0.0%) | bias spread 0.340
+router L 2 rec  | logit_mean -0.75 std 0.47 sat 0.0% | s 0.33 top1 0.61 sens 0.21 | marg 0.038 <2g 30.8% | bmarg 0.012 <2g 71.6% | load 1.78/0.44 | capdrop 5.9% (1st 0.0%) | bias spread 0.400
+router L 3 rec  | logit_mean -0.25 std 0.50 sat 0.0% | s 0.44 top1 0.68 sens 0.23 | marg 0.035 <2g 32.3% | bmarg 0.017 <2g 55.4% | load 1.76/0.43 | capdrop 6.0% (1st 0.0%) | bias spread 0.440
+router L 4 rec  | logit_mean -0.24 std 0.59 sat 0.0% | s 0.44 top1 0.70 sens 0.23 | marg 0.033 <2g 32.5% | bmarg 0.026 <2g 41.6% | load 1.71/0.54 | capdrop 7.6% (1st 0.0%) | bias spread 0.390
+router L 5 coda | logit_mean -0.34 std 0.62 sat 0.0% | s 0.42 top1 0.69 sens 0.22 | marg 0.031 <2g 35.8% | bmarg 0.028 <2g 38.7% | load 1.62/0.35 | capdrop 6.6% (1st 0.0%) | bias spread 0.350
+router worst | min mean_s 0.33 (L2) | min marg 0.025 (L0) | min bmarg 0.012 (L2) | max <2g 43.0% (L0) | max load 1.78 (L2) | max capdrop 7.6% (L4)
+epoch 0 | step 400 | loss 6.4418 | lr 4.0000e-04 (stable) | norm 0.4579 | dt 9597.68ms | tok/s 427 | mfu 0.01% | r 1 | lb 1.016 | drop 1.9% | drop max 4.7% (L2) | bias 0.600 | load max/mean 1.73
+epoch 0 | step 410 | loss 6.2129 | lr 4.0000e-04 (stable) | norm 0.4858 | dt 12449.85ms | tok/s 329 | mfu 0.01% | r 2 | lb 1.025 | drop 5.3% | drop max 8.0% (L2) | bias 0.620 | load max/mean 1.81
+epoch 0 | step 420 | loss 6.3026 | lr 4.0000e-04 (stable) | norm 0.4553 | dt 15552.00ms | tok/s 263 | mfu 0.01% | r 4 | lb 0.983 | drop 3.1% | drop max 5.1% (L3) | bias 0.640 | load max/mean 1.70
+epoch 0 | step 430 | loss 6.2579 | lr 4.0000e-04 (stable) | norm 0.4775 | dt 12288.68ms | tok/s 333 | mfu 0.01% | r 3 | lb 0.994 | drop 1.1% | drop max 3.0% (L3) | bias 0.620 | load max/mean 1.42
+epoch 0 | step 440 | loss 6.0580 | lr 4.0000e-04 (stable) | norm 0.4607 | dt 13843.36ms | tok/s 296 | mfu 0.01% | r 4 | lb 0.998 | drop 1.7% | drop max 3.9% (L2) | bias 0.610 | load max/mean 1.52
+epoch 0 | step 450 | loss 6.2788 | lr 4.0000e-04 (stable) | norm 0.4766 | dt 12400.76ms | tok/s 330 | mfu 0.01% | r 3 | lb 1.003 | drop 2.8% | drop max 4.2% (L5) | bias 0.630 | load max/mean 1.62
+epoch 0 | step 460 | loss 6.3464 | lr 4.0000e-04 (stable) | norm 0.4585 | dt 15234.63ms | tok/s 269 | mfu 0.01% | r 4 | lb 1.001 | drop 2.1% | drop max 3.4% (L5) | bias 0.650 | load max/mean 1.43
+epoch 0 | step 470 | loss 6.1097 | lr 4.0000e-04 (stable) | norm 0.4659 | dt 9611.07ms | tok/s 426 | mfu 0.01% | r 1 | lb 0.994 | drop 0.6% | drop max 1.0% (L4) | bias 0.620 | load max/mean 1.41
+epoch 0 | step 480 | loss 6.1156 | lr 4.0000e-04 (stable) | norm 0.4873 | dt 17507.07ms | tok/s 234 | mfu 0.01% | r 3 | lb 0.998 | drop 2.3% | drop max 3.0% (L4) | bias 0.640 | load max/mean 1.62
+epoch 0 | step 490 | loss 6.2243 | lr 4.0000e-04 (stable) | norm 0.4703 | dt 11508.99ms | tok/s 356 | mfu 0.01% | r 1 | lb 0.999 | drop 2.1% | drop max 8.0% (L2) | bias 0.640 | load max/mean 2.41
+step 500 eval: train loss 6.1489, val loss 6.1391 (best 6.1391 at step 500)
+router L 0 pre  | logit_mean -0.06 std 0.51 sat 0.0% | s 0.49 top1 0.72 sens 0.24 | marg 0.025 <2g 43.1% | bmarg 0.024 <2g 41.7% | load 1.46/0.54 | capdrop 1.3% (1st 0.0%) | bias spread 0.120
+router L 1 pre  | logit_mean -0.19 std 0.57 sat 0.0% | s 0.45 top1 0.72 sens 0.23 | marg 0.030 <2g 36.7% | bmarg 0.020 <2g 49.3% | load 1.21/0.71 | capdrop 0.0% (1st 0.0%) | bias spread 0.360
+router L 2 rec  | logit_mean -0.80 std 0.35 sat 0.0% | s 0.31 top1 0.47 sens 0.21 | marg 0.017 <2g 56.3% | bmarg 0.010 <2g 73.3% | load 1.40/0.60 | capdrop 1.0% (1st 0.0%) | bias spread 0.220
+router L 3 rec  | logit_mean -0.28 std 0.49 sat 0.0% | s 0.43 top1 0.67 sens 0.23 | marg 0.030 <2g 37.8% | bmarg 0.018 <2g 53.6% | load 1.80/0.50 | capdrop 3.6% (1st 0.0%) | bias spread 0.380
+router L 4 rec  | logit_mean -0.35 std 0.59 sat 0.0% | s 0.42 top1 0.68 sens 0.23 | marg 0.033 <2g 33.5% | bmarg 0.031 <2g 36.1% | load 1.69/0.53 | capdrop 6.5% (1st 0.0%) | bias spread 0.310
+router L 5 coda | logit_mean -0.39 std 0.63 sat 0.0% | s 0.41 top1 0.70 sens 0.22 | marg 0.036 <2g 31.8% | bmarg 0.031 <2g 35.4% | load 1.45/0.35 | capdrop 3.3% (1st 0.0%) | bias spread 0.320
+router worst | min mean_s 0.31 (L2) | min marg 0.017 (L2) | min bmarg 0.010 (L2) | max <2g 56.3% (L2) | max load 1.80 (L3) | max capdrop 6.5% (L4)
+saved ckpt.pt and best.pt to E:\AI_ML\Prac\nanogpt_project\experiments\run5_fix_ablation\out\OLD
+epoch 0 | step 500 | loss 6.2161 | lr 4.0000e-04 (stable) | norm 0.4579 | dt 21870.08ms | tok/s 187 | mfu 0.01% | r 1 | lb 1.006 | drop 0.7% | drop max 1.9% (L2) | bias 0.630 | load max/mean 1.30
+epoch 0 | step 510 | loss 6.1715 | lr 4.0000e-04 (stable) | norm 0.5019 | dt 34903.61ms | tok/s 117 | mfu 0.01% | r 4 | lb 1.004 | drop 1.6% | drop max 2.7% (L2) | bias 0.650 | load max/mean 1.66
+epoch 0 | step 520 | loss 6.2715 | lr 4.0000e-04 (stable) | norm 0.5062 | dt 53434.91ms | tok/s 77 | mfu 0.01% | r 1 | lb 1.009 | drop 1.9% | drop max 4.6% (L2) | bias 0.650 | load max/mean 1.67
+epoch 0 | step 530 | loss 6.0533 | lr 4.0000e-04 (stable) | norm 0.4673 | dt 12704.99ms | tok/s 322 | mfu 0.01% | r 4 | lb 1.011 | drop 1.4% | drop max 3.7% (L2) | bias 0.650 | load max/mean 1.54
+epoch 0 | step 540 | loss 6.1626 | lr 4.0000e-04 (stable) | norm 0.4839 | dt 9909.84ms | tok/s 413 | mfu 0.01% | r 2 | lb 1.001 | drop 0.7% | drop max 1.6% (L2) | bias 0.670 | load max/mean 1.39
+epoch 0 | step 550 | loss 5.9646 | lr 4.0000e-04 (stable) | norm 0.4834 | dt 11086.15ms | tok/s 369 | mfu 0.01% | r 2 | lb 1.002 | drop 2.0% | drop max 6.8% (L2) | bias 0.690 | load max/mean 1.92
+epoch 0 | step 560 | loss 6.1388 | lr 4.0000e-04 (stable) | norm 0.4787 | dt 9252.43ms | tok/s 443 | mfu 0.01% | r 3 | lb 0.991 | drop 3.0% | drop max 4.2% (L2) | bias 0.690 | load max/mean 1.58
+epoch 0 | step 570 | loss 6.2032 | lr 4.0000e-04 (stable) | norm 0.4823 | dt 9352.56ms | tok/s 438 | mfu 0.01% | r 3 | lb 0.994 | drop 3.2% | drop max 5.1% (L2) | bias 0.670 | load max/mean 1.77
+epoch 0 | step 580 | loss 6.2214 | lr 4.0000e-04 (stable) | norm 0.4645 | dt 8765.54ms | tok/s 467 | mfu 0.01% | r 2 | lb 1.018 | drop 1.4% | drop max 4.1% (L2) | bias 0.690 | load max/mean 1.58
+epoch 0 | step 590 | loss 6.2550 | lr 4.0000e-04 (stable) | norm 0.4703 | dt 9143.39ms | tok/s 448 | mfu 0.01% | r 2 | lb 1.009 | drop 1.3% | drop max 3.8% (L2) | bias 0.690 | load max/mean 1.73
+step 600 eval: train loss 6.0442, val loss 6.0400 (best 6.1391 at step 500)
+router L 0 pre  | logit_mean -0.05 std 0.55 sat 0.0% | s 0.49 top1 0.74 sens 0.23 | marg 0.028 <2g 38.7% | bmarg 0.025 <2g 42.5% | load 1.45/0.70 | capdrop 1.9% (1st 0.0%) | bias spread 0.130
+router L 1 pre  | logit_mean -0.24 std 0.55 sat 0.0% | s 0.44 top1 0.72 sens 0.23 | marg 0.035 <2g 31.7% | bmarg 0.025 <2g 41.9% | load 1.24/0.78 | capdrop 0.0% (1st 0.0%) | bias spread 0.320
+router L 2 rec  | logit_mean -0.82 std 0.31 sat 0.0% | s 0.31 top1 0.47 sens 0.21 | marg 0.029 <2g 37.0% | bmarg 0.011 <2g 72.7% | load 2.21/0.54 | capdrop 6.2% (1st 0.0%) | bias spread 0.260
+router L 3 rec  | logit_mean -0.37 std 0.60 sat 0.0% | s 0.41 top1 0.72 sens 0.22 | marg 0.037 <2g 30.7% | bmarg 0.019 <2g 52.9% | load 1.60/0.59 | capdrop 2.8% (1st 0.0%) | bias spread 0.500
+router L 4 rec  | logit_mean -0.41 std 0.57 sat 0.0% | s 0.40 top1 0.66 sens 0.22 | marg 0.035 <2g 31.2% | bmarg 0.036 <2g 32.3% | load 2.12/0.45 | capdrop 6.8% (1st 0.0%) | bias spread 0.310
+router L 5 coda | logit_mean -0.43 std 0.65 sat 0.0% | s 0.40 top1 0.71 sens 0.22 | marg 0.043 <2g 27.8% | bmarg 0.036 <2g 30.2% | load 1.68/0.32 | capdrop 5.2% (1st 0.0%) | bias spread 0.380
+router worst | min mean_s 0.31 (L2) | min marg 0.028 (L0) | min bmarg 0.011 (L2) | max <2g 38.7% (L0) | max load 2.21 (L2) | max capdrop 6.8% (L4)
+epoch 0 | step 600 | loss 6.0715 | lr 4.0000e-04 (stable) | norm 0.4936 | dt 11673.81ms | tok/s 351 | mfu 0.01% | r 4 | lb 0.991 | drop 2.8% | drop max 5.4% (L2) | bias 0.670 | load max/mean 1.90
+epoch 0 | step 610 | loss 5.9825 | lr 4.0000e-04 (stable) | norm 0.4828 | dt 10459.89ms | tok/s 392 | mfu 0.02% | r 4 | lb 1.003 | drop 3.0% | drop max 5.6% (L2) | bias 0.690 | load max/mean 1.62
+epoch 0 | step 620 | loss 6.0931 | lr 4.0000e-04 (stable) | norm 0.4931 | dt 10159.31ms | tok/s 403 | mfu 0.02% | r 4 | lb 1.002 | drop 1.5% | drop max 4.2% (L5) | bias 0.710 | load max/mean 1.71
+epoch 0 | step 630 | loss 5.8638 | lr 4.0000e-04 (stable) | norm 0.4697 | dt 9317.90ms | tok/s 440 | mfu 0.02% | r 2 | lb 1.012 | drop 1.1% | drop max 2.3% (L2) | bias 0.720 | load max/mean 1.38
+epoch 0 | step 640 | loss 6.2620 | lr 4.0000e-04 (stable) | norm 0.5427 | dt 9651.89ms | tok/s 424 | mfu 0.02% | r 2 | lb 1.010 | drop 5.6% | drop max 9.0% (L2) | bias 0.770 | load max/mean 1.90
+epoch 0 | step 650 | loss 5.8833 | lr 4.0000e-04 (stable) | norm 0.4850 | dt 10177.84ms | tok/s 402 | mfu 0.02% | r 2 | lb 1.015 | drop 1.7% | drop max 2.9% (L2) | bias 0.770 | load max/mean 1.67
+epoch 0 | step 660 | loss 6.2815 | lr 4.0000e-04 (stable) | norm 0.5036 | dt 10095.47ms | tok/s 406 | mfu 0.02% | r 4 | lb 1.026 | drop 2.6% | drop max 6.2% (L2) | bias 0.790 | load max/mean 1.56
+epoch 0 | step 670 | loss 5.9146 | lr 4.0000e-04 (stable) | norm 0.4879 | dt 12305.83ms | tok/s 333 | mfu 0.02% | r 3 | lb 0.995 | drop 4.0% | drop max 10.1% (L2) | bias 0.770 | load max/mean 2.75
+epoch 0 | step 680 | loss 5.9321 | lr 4.0000e-04 (stable) | norm 0.4963 | dt 7631.49ms | tok/s 537 | mfu 0.02% | r 1 | lb 0.997 | drop 2.3% | drop max 7.2% (L2) | bias 0.770 | load max/mean 2.07
+epoch 0 | step 690 | loss 6.0425 | lr 4.0000e-04 (stable) | norm 0.5105 | dt 7309.60ms | tok/s 560 | mfu 0.02% | r 1 | lb 1.015 | drop 1.4% | drop max 3.2% (L2) | bias 0.770 | load max/mean 1.64
+step 700 eval: train loss 5.9613, val loss 5.9459 (best 6.1391 at step 500)
+router L 0 pre  | logit_mean -0.06 std 0.59 sat 0.0% | s 0.49 top1 0.76 sens 0.23 | marg 0.031 <2g 34.5% | bmarg 0.027 <2g 40.0% | load 1.48/0.69 | capdrop 2.0% (1st 0.0%) | bias spread 0.180
+router L 1 pre  | logit_mean -0.28 std 0.60 sat 0.0% | s 0.43 top1 0.74 sens 0.23 | marg 0.034 <2g 31.3% | bmarg 0.022 <2g 47.7% | load 1.39/0.69 | capdrop 1.3% (1st 0.0%) | bias spread 0.400
+router L 2 rec  | logit_mean -0.89 std 0.27 sat 0.0% | s 0.29 top1 0.41 sens 0.20 | marg 0.014 <2g 63.0% | bmarg 0.011 <2g 72.3% | load 2.11/0.45 | capdrop 8.4% (1st 0.0%) | bias spread 0.140
+router L 3 rec  | logit_mean -0.46 std 0.65 sat 0.0% | s 0.39 top1 0.74 sens 0.22 | marg 0.044 <2g 25.4% | bmarg 0.019 <2g 52.3% | load 1.40/0.46 | capdrop 2.0% (1st 0.0%) | bias spread 0.550
+router L 4 rec  | logit_mean -0.51 std 0.59 sat 0.0% | s 0.38 top1 0.65 sens 0.22 | marg 0.042 <2g 27.6% | bmarg 0.037 <2g 31.5% | load 1.74/0.45 | capdrop 4.3% (1st 0.0%) | bias spread 0.290
+router L 5 coda | logit_mean -0.48 std 0.65 sat 0.0% | s 0.39 top1 0.69 sens 0.22 | marg 0.038 <2g 30.6% | bmarg 0.037 <2g 31.1% | load 1.72/0.45 | capdrop 3.6% (1st 0.0%) | bias spread 0.340
+router worst | min mean_s 0.29 (L2) | min marg 0.014 (L2) | min bmarg 0.011 (L2) | max <2g 63.0% (L2) | max load 2.11 (L2) | max capdrop 8.4% (L2)
+epoch 0 | step 700 | loss 6.0882 | lr 4.0000e-04 (stable) | norm 0.5444 | dt 9273.24ms | tok/s 442 | mfu 0.02% | r 3 | lb 1.004 | drop 2.1% | drop max 6.0% (L2) | bias 0.760 | load max/mean 1.81
+epoch 0 | step 710 | loss 6.0483 | lr 4.0000e-04 (stable) | norm 0.5078 | dt 10090.16ms | tok/s 406 | mfu 0.02% | r 4 | lb 0.986 | drop 1.7% | drop max 2.7% (L5) | bias 0.770 | load max/mean 1.44
+epoch 0 | step 720 | loss 6.0296 | lr 4.0000e-04 (stable) | norm 0.5507 | dt 9446.71ms | tok/s 434 | mfu 0.02% | r 4 | lb 1.007 | drop 1.6% | drop max 3.4% (L2) | bias 0.780 | load max/mean 1.54
+epoch 0 | step 730 | loss 5.8675 | lr 4.0000e-04 (stable) | norm 0.4916 | dt 8981.30ms | tok/s 456 | mfu 0.02% | r 3 | lb 1.020 | drop 2.3% | drop max 4.2% (L2) | bias 0.800 | load max/mean 1.57
+epoch 0 | step 740 | loss 5.8632 | lr 4.0000e-04 (stable) | norm 0.5069 | dt 12929.64ms | tok/s 317 | mfu 0.02% | r 4 | lb 0.994 | drop 2.7% | drop max 4.4% (L2) | bias 0.780 | load max/mean 1.60
+epoch 0 | step 750 | loss 6.1361 | lr 4.0000e-04 (stable) | norm 0.5380 | dt 9570.30ms | tok/s 428 | mfu 0.02% | r 2 | lb 1.010 | drop 4.6% | drop max 6.5% (L4) | bias 0.800 | load max/mean 1.81
+epoch 0 | step 760 | loss 5.7065 | lr 4.0000e-04 (stable) | norm 0.4834 | dt 9251.15ms | tok/s 443 | mfu 0.02% | r 2 | lb 0.997 | drop 1.6% | drop max 3.2% (L2) | bias 0.810 | load max/mean 1.63
+epoch 0 | step 770 | loss 5.7303 | lr 4.0000e-04 (stable) | norm 0.5342 | dt 8242.66ms | tok/s 497 | mfu 0.02% | r 2 | lb 1.014 | drop 2.5% | drop max 7.2% (L2) | bias 0.870 | load max/mean 2.24
+epoch 0 | step 780 | loss 5.9315 | lr 4.0000e-04 (stable) | norm 0.5145 | dt 8751.18ms | tok/s 468 | mfu 0.02% | r 2 | lb 1.010 | drop 1.1% | drop max 4.2% (L2) | bias 0.890 | load max/mean 1.56
+epoch 0 | step 790 | loss 5.9286 | lr 4.0000e-04 (stable) | norm 0.5327 | dt 6678.72ms | tok/s 613 | mfu 0.02% | r 1 | lb 0.995 | drop 1.3% | drop max 3.1% (L5) | bias 0.890 | load max/mean 1.70
+step 800 eval: train loss 5.8877, val loss 5.8591 (best 6.1391 at step 500)
+router L 0 pre  | logit_mean -0.07 std 0.60 sat 0.0% | s 0.48 top1 0.76 sens 0.23 | marg 0.031 <2g 35.5% | bmarg 0.026 <2g 41.0% | load 1.43/0.65 | capdrop 1.1% (1st 0.0%) | bias spread 0.180
+router L 1 pre  | logit_mean -0.33 std 0.68 sat 0.0% | s 0.42 top1 0.77 sens 0.22 | marg 0.040 <2g 28.2% | bmarg 0.026 <2g 40.0% | load 1.44/0.60 | capdrop 2.0% (1st 0.0%) | bias spread 0.420
+router L 2 rec  | logit_mean -0.92 std 0.35 sat 0.0% | s 0.29 top1 0.44 sens 0.20 | marg 0.025 <2g 42.2% | bmarg 0.011 <2g 74.1% | load 1.86/0.30 | capdrop 8.4% (1st 0.0%) | bias spread 0.270
+router L 3 rec  | logit_mean -0.57 std 0.51 sat 0.0% | s 0.37 top1 0.60 sens 0.22 | marg 0.031 <2g 35.1% | bmarg 0.020 <2g 49.9% | load 1.61/0.36 | capdrop 4.5% (1st 0.0%) | bias spread 0.390
+router L 4 rec  | logit_mean -0.60 std 0.57 sat 0.0% | s 0.36 top1 0.63 sens 0.22 | marg 0.036 <2g 30.9% | bmarg 0.040 <2g 29.2% | load 1.83/0.40 | capdrop 7.3% (1st 0.0%) | bias spread 0.210
+router L 5 coda | logit_mean -0.55 std 0.67 sat 0.0% | s 0.38 top1 0.68 sens 0.21 | marg 0.036 <2g 31.4% | bmarg 0.037 <2g 30.5% | load 1.69/0.30 | capdrop 5.8% (1st 0.0%) | bias spread 0.280
+router worst | min mean_s 0.29 (L2) | min marg 0.025 (L2) | min bmarg 0.011 (L2) | max <2g 42.2% (L2) | max load 1.86 (L2) | max capdrop 8.4% (L2)
+epoch 0 | step 800 | loss 5.8658 | lr 4.0000e-04 (stable) | norm 0.4794 | dt 8193.65ms | tok/s 500 | mfu 0.02% | r 3 | lb 1.005 | drop 2.6% | drop max 5.0% (L2) | bias 0.860 | load max/mean 1.70
+epoch 0 | step 810 | loss 6.1516 | lr 4.0000e-04 (stable) | norm 0.5313 | dt 6909.38ms | tok/s 593 | mfu 0.02% | r 2 | lb 1.006 | drop 0.7% | drop max 2.1% (L5) | bias 0.860 | load max/mean 1.50
+epoch 0 | step 820 | loss 5.6536 | lr 4.0000e-04 (stable) | norm 0.4942 | dt 8451.66ms | tok/s 485 | mfu 0.02% | r 2 | lb 1.001 | drop 1.6% | drop max 3.4% (L3) | bias 0.860 | load max/mean 1.59
+epoch 0 | step 830 | loss 5.6379 | lr 4.0000e-04 (stable) | norm 0.5142 | dt 7931.46ms | tok/s 516 | mfu 0.02% | r 2 | lb 1.000 | drop 2.1% | drop max 4.0% (L2) | bias 0.870 | load max/mean 1.64
+epoch 0 | step 840 | loss 6.0198 | lr 4.0000e-04 (stable) | norm 0.5219 | dt 7779.00ms | tok/s 527 | mfu 0.02% | r 3 | lb 1.010 | drop 1.2% | drop max 2.1% (L2) | bias 0.870 | load max/mean 1.35
+epoch 0 | step 850 | loss 5.8755 | lr 4.0000e-04 (stable) | norm 0.5123 | dt 8266.15ms | tok/s 496 | mfu 0.02% | r 3 | lb 1.014 | drop 2.4% | drop max 4.7% (L2) | bias 0.880 | load max/mean 1.73
+epoch 0 | step 860 | loss 6.0299 | lr 4.0000e-04 (stable) | norm 0.5095 | dt 8549.72ms | tok/s 479 | mfu 0.02% | r 4 | lb 1.016 | drop 1.9% | drop max 2.9% (L2) | bias 0.920 | load max/mean 1.48
+epoch 0 | step 870 | loss 5.8283 | lr 4.0000e-04 (stable) | norm 0.5089 | dt 7204.38ms | tok/s 569 | mfu 0.02% | r 2 | lb 1.010 | drop 1.3% | drop max 3.6% (L2) | bias 0.940 | load max/mean 1.50
+epoch 0 | step 880 | loss 5.8909 | lr 4.0000e-04 (stable) | norm 0.5192 | dt 8117.52ms | tok/s 505 | mfu 0.02% | r 4 | lb 1.009 | drop 1.1% | drop max 2.3% (L5) | bias 0.960 | load max/mean 1.33
+epoch 0 | step 890 | loss 5.7797 | lr 4.0000e-04 (stable) | norm 0.5098 | dt 5697.69ms | tok/s 719 | mfu 0.02% | r 1 | lb 1.015 | drop 2.1% | drop max 6.4% (L2) | bias 0.960 | load max/mean 1.67
+step 900 eval: train loss 5.8198, val loss 5.7943 (best 6.1391 at step 500)
+router L 0 pre  | logit_mean -0.09 std 0.64 sat 0.1% | s 0.48 top1 0.78 sens 0.23 | marg 0.032 <2g 35.0% | bmarg 0.028 <2g 38.6% | load 1.65/0.64 | capdrop 3.8% (1st 0.0%) | bias spread 0.170
+router L 1 pre  | logit_mean -0.36 std 0.67 sat 0.0% | s 0.42 top1 0.76 sens 0.22 | marg 0.041 <2g 24.7% | bmarg 0.029 <2g 38.2% | load 1.41/0.82 | capdrop 1.0% (1st 0.0%) | bias spread 0.420
+router L 2 rec  | logit_mean -0.95 std 0.38 sat 0.0% | s 0.28 top1 0.46 sens 0.20 | marg 0.024 <2g 42.9% | bmarg 0.010 <2g 76.6% | load 1.51/0.46 | capdrop 2.8% (1st 0.0%) | bias spread 0.340
+router L 3 rec  | logit_mean -0.60 std 0.58 sat 0.0% | s 0.36 top1 0.63 sens 0.22 | marg 0.035 <2g 31.8% | bmarg 0.021 <2g 49.1% | load 1.55/0.50 | capdrop 3.5% (1st 0.0%) | bias spread 0.440
+router L 4 rec  | logit_mean -0.72 std 0.60 sat 0.0% | s 0.34 top1 0.61 sens 0.21 | marg 0.039 <2g 29.4% | bmarg 0.040 <2g 30.7% | load 1.64/0.50 | capdrop 4.6% (1st 0.0%) | bias spread 0.300
+router L 5 coda | logit_mean -0.60 std 0.69 sat 0.0% | s 0.37 top1 0.69 sens 0.21 | marg 0.046 <2g 24.8% | bmarg 0.044 <2g 25.2% | load 2.07/0.30 | capdrop 8.1% (1st 0.0%) | bias spread 0.330
+router worst | min mean_s 0.28 (L2) | min marg 0.024 (L2) | min bmarg 0.010 (L2) | max <2g 42.9% (L2) | max load 2.07 (L5) | max capdrop 8.1% (L5)
+epoch 0 | step 900 | loss 5.9190 | lr 4.0000e-04 (stable) | norm 0.5312 | dt 7171.50ms | tok/s 571 | mfu 0.02% | r 3 | lb 1.014 | drop 2.6% | drop max 3.4% (L2) | bias 0.980 | load max/mean 1.61
+epoch 0 | step 910 | loss 5.6678 | lr 4.0000e-04 (stable) | norm 0.5578 | dt 6486.01ms | tok/s 632 | mfu 0.02% | r 2 | lb 1.017 | drop 1.9% | drop max 5.6% (L2) | bias 0.980 | load max/mean 1.77
+epoch 0 | step 920 | loss 5.6397 | lr 4.0000e-04 (stable) | norm 0.5485 | dt 5530.39ms | tok/s 741 | mfu 0.02% | r 1 | lb 1.004 | drop 1.9% | drop max 5.3% (L2) | bias 1.000 | load max/mean 1.65
+epoch 0 | step 930 | loss 5.7552 | lr 4.0000e-04 (stable) | norm 0.5168 | dt 5612.33ms | tok/s 730 | mfu 0.02% | r 1 | lb 1.005 | drop 1.4% | drop max 3.3% (L2) | bias 1.020 | load max/mean 1.69
+epoch 0 | step 940 | loss 5.7234 | lr 4.0000e-04 (stable) | norm 0.5196 | dt 7083.09ms | tok/s 578 | mfu 0.02% | r 1 | lb 1.009 | drop 1.3% | drop max 3.1% (L2) | bias 1.040 | load max/mean 1.41
+epoch 0 | step 950 | loss 5.9753 | lr 4.0000e-04 (stable) | norm 0.5434 | dt 5105.64ms | tok/s 802 | mfu 0.02% | r 1 | lb 1.005 | drop 3.2% | drop max 6.0% (L4) | bias 1.060 | load max/mean 1.75
+epoch 0 | step 960 | loss 5.6365 | lr 4.0000e-04 (stable) | norm 0.5318 | dt 6319.37ms | tok/s 648 | mfu 0.02% | r 3 | lb 1.011 | drop 1.2% | drop max 3.2% (L2) | bias 1.080 | load max/mean 1.47
+epoch 0 | step 970 | loss 5.7793 | lr 4.0000e-04 (stable) | norm 0.5076 | dt 4520.60ms | tok/s 906 | mfu 0.02% | r 1 | lb 0.997 | drop 0.8% | drop max 2.9% (L2) | bias 1.060 | load max/mean 1.60
+epoch 0 | step 980 | loss 5.6568 | lr 4.0000e-04 (stable) | norm 0.5217 | dt 4627.76ms | tok/s 885 | mfu 0.03% | r 1 | lb 0.994 | drop 1.4% | drop max 4.7% (L2) | bias 1.030 | load max/mean 1.78
+epoch 0 | step 990 | loss 5.7933 | lr 4.0000e-04 (stable) | norm 0.5210 | dt 6102.41ms | tok/s 671 | mfu 0.03% | r 4 | lb 0.987 | drop 1.1% | drop max 3.2% (L2) | bias 1.060 | load max/mean 1.53
+step 1000 eval: train loss 5.7666, val loss 5.7288 (best 5.7288 at step 1000)
+router L 0 pre  | logit_mean -0.09 std 0.66 sat 0.1% | s 0.48 top1 0.79 sens 0.23 | marg 0.033 <2g 34.4% | bmarg 0.030 <2g 35.4% | load 1.97/0.71 | capdrop 4.8% (1st 0.0%) | bias spread 0.190
+router L 1 pre  | logit_mean -0.41 std 0.68 sat 0.1% | s 0.40 top1 0.77 sens 0.22 | marg 0.040 <2g 26.2% | bmarg 0.029 <2g 39.6% | load 1.29/0.77 | capdrop 0.3% (1st 0.0%) | bias spread 0.410
+router L 2 rec  | logit_mean -0.97 std 0.37 sat 0.0% | s 0.28 top1 0.43 sens 0.20 | marg 0.022 <2g 46.9% | bmarg 0.011 <2g 74.7% | load 1.82/0.47 | capdrop 9.0% (1st 0.0%) | bias spread 0.300
+router L 3 rec  | logit_mean -0.64 std 0.54 sat 0.0% | s 0.35 top1 0.62 sens 0.21 | marg 0.032 <2g 33.6% | bmarg 0.022 <2g 46.5% | load 1.67/0.43 | capdrop 3.7% (1st 0.0%) | bias spread 0.450
+router L 4 rec  | logit_mean -0.81 std 0.57 sat 0.0% | s 0.32 top1 0.59 sens 0.20 | marg 0.043 <2g 27.9% | bmarg 0.041 <2g 27.6% | load 1.75/0.57 | capdrop 4.6% (1st 0.0%) | bias spread 0.230
+router L 5 coda | logit_mean -0.68 std 0.68 sat 0.0% | s 0.35 top1 0.67 sens 0.21 | marg 0.045 <2g 25.1% | bmarg 0.044 <2g 25.6% | load 1.97/0.41 | capdrop 7.5% (1st 0.0%) | bias spread 0.250
+router worst | min mean_s 0.28 (L2) | min marg 0.022 (L2) | min bmarg 0.011 (L2) | max <2g 46.9% (L2) | max load 1.97 (L5) | max capdrop 9.0% (L2)
+saved ckpt.pt and best.pt to E:\AI_ML\Prac\nanogpt_project\experiments\run5_fix_ablation\out\OLD
+epoch 0 | step 1000 | loss 5.8716 | lr 4.0000e-04 (stable) | norm 0.5405 | dt 4598.69ms | tok/s 891 | mfu 0.03% | r 1 | lb 1.010 | drop 1.7% | drop max 5.7% (L2) | bias 1.100 | load max/mean 1.58
+epoch 0 | step 1010 | loss 5.6987 | lr 4.0000e-04 (stable) | norm 0.5230 | dt 5641.80ms | tok/s 726 | mfu 0.03% | r 2 | lb 1.001 | drop 1.8% | drop max 4.7% (L2) | bias 1.080 | load max/mean 1.85
+epoch 0 | step 1020 | loss 5.8523 | lr 4.0000e-04 (stable) | norm 0.5444 | dt 5344.92ms | tok/s 766 | mfu 0.03% | r 2 | lb 1.014 | drop 1.8% | drop max 3.3% (L2) | bias 1.100 | load max/mean 1.53
+epoch 0 | step 1030 | loss 5.7415 | lr 4.0000e-04 (stable) | norm 0.5393 | dt 5939.76ms | tok/s 690 | mfu 0.03% | r 3 | lb 0.996 | drop 1.9% | drop max 3.9% (L2) | bias 1.130 | load max/mean 1.70
+epoch 0 | step 1040 | loss 5.8639 | lr 4.0000e-04 (stable) | norm 0.5556 | dt 5558.86ms | tok/s 737 | mfu 0.03% | r 2 | lb 1.020 | drop 1.5% | drop max 4.7% (L2) | bias 1.150 | load max/mean 1.51
+epoch 0 | step 1050 | loss 5.8440 | lr 4.0000e-04 (stable) | norm 0.5590 | dt 6016.71ms | tok/s 681 | mfu 0.03% | r 4 | lb 1.002 | drop 2.9% | drop max 7.2% (L2) | bias 1.160 | load max/mean 1.58
+epoch 0 | step 1060 | loss 5.7794 | lr 4.0000e-04 (stable) | norm 0.5324 | dt 6298.03ms | tok/s 650 | mfu 0.03% | r 4 | lb 1.007 | drop 0.8% | drop max 2.5% (L2) | bias 1.160 | load max/mean 1.46
+epoch 0 | step 1070 | loss 5.7987 | lr 4.0000e-04 (stable) | norm 0.5325 | dt 5947.05ms | tok/s 689 | mfu 0.03% | r 4 | lb 0.995 | drop 2.3% | drop max 4.5% (L2) | bias 1.160 | load max/mean 1.87
+epoch 0 | step 1080 | loss 5.4914 | lr 4.0000e-04 (stable) | norm 0.5454 | dt 4714.86ms | tok/s 869 | mfu 0.03% | r 1 | lb 0.998 | drop 1.0% | drop max 3.6% (L2) | bias 1.120 | load max/mean 1.73
+epoch 0 | step 1090 | loss 5.9537 | lr 4.0000e-04 (stable) | norm 0.5771 | dt 4443.73ms | tok/s 922 | mfu 0.03% | r 1 | lb 1.013 | drop 3.1% | drop max 6.2% (L5) | bias 1.160 | load max/mean 1.81
+step 1100 eval: train loss 5.7001, val loss 5.6722 (best 5.7288 at step 1000)
+router L 0 pre  | logit_mean -0.09 std 0.66 sat 0.1% | s 0.48 top1 0.78 sens 0.23 | marg 0.035 <2g 32.6% | bmarg 0.031 <2g 36.7% | load 1.36/0.73 | capdrop 0.7% (1st 0.0%) | bias spread 0.180
+router L 1 pre  | logit_mean -0.47 std 0.72 sat 0.0% | s 0.39 top1 0.78 sens 0.21 | marg 0.056 <2g 22.8% | bmarg 0.028 <2g 38.4% | load 1.51/0.72 | capdrop 1.6% (1st 0.0%) | bias spread 0.450
+router L 2 rec  | logit_mean -1.01 std 0.36 sat 0.0% | s 0.27 top1 0.42 sens 0.19 | marg 0.015 <2g 60.5% | bmarg 0.011 <2g 74.7% | load 1.79/0.53 | capdrop 3.6% (1st 0.0%) | bias spread 0.300
+router L 3 rec  | logit_mean -0.67 std 0.59 sat 0.0% | s 0.35 top1 0.61 sens 0.21 | marg 0.035 <2g 33.2% | bmarg 0.022 <2g 46.6% | load 1.33/0.45 | capdrop 1.8% (1st 0.0%) | bias spread 0.450
+router L 4 rec  | logit_mean -0.87 std 0.62 sat 0.0% | s 0.31 top1 0.59 sens 0.20 | marg 0.041 <2g 27.3% | bmarg 0.039 <2g 30.5% | load 1.89/0.49 | capdrop 6.4% (1st 0.0%) | bias spread 0.270
+router L 5 coda | logit_mean -0.72 std 0.68 sat 0.0% | s 0.34 top1 0.68 sens 0.20 | marg 0.045 <2g 25.0% | bmarg 0.045 <2g 26.5% | load 1.97/0.40 | capdrop 7.3% (1st 0.0%) | bias spread 0.290
+router worst | min mean_s 0.27 (L2) | min marg 0.015 (L2) | min bmarg 0.011 (L2) | max <2g 60.5% (L2) | max load 1.97 (L5) | max capdrop 7.3% (L5)
+epoch 0 | step 1100 | loss 5.8981 | lr 4.0000e-04 (stable) | norm 0.5322 | dt 5560.01ms | tok/s 737 | mfu 0.03% | r 2 | lb 1.010 | drop 1.4% | drop max 3.3% (L2) | bias 1.180 | load max/mean 1.53
+epoch 0 | step 1110 | loss 5.7354 | lr 4.0000e-04 (stable) | norm 0.5221 | dt 6169.60ms | tok/s 664 | mfu 0.03% | r 4 | lb 1.010 | drop 1.4% | drop max 3.4% (L2) | bias 1.200 | load max/mean 1.65
+epoch 0 | step 1120 | loss 5.7151 | lr 4.0000e-04 (stable) | norm 0.5872 | dt 4780.75ms | tok/s 857 | mfu 0.03% | r 1 | lb 1.002 | drop 2.5% | drop max 4.7% (L3) | bias 1.180 | load max/mean 1.66
+epoch 0 | step 1130 | loss 5.6983 | lr 4.0000e-04 (stable) | norm 0.5467 | dt 5750.81ms | tok/s 712 | mfu 0.03% | r 3 | lb 1.014 | drop 1.5% | drop max 3.5% (L2) | bias 1.180 | load max/mean 1.50
+epoch 0 | step 1140 | loss 5.6488 | lr 4.0000e-04 (stable) | norm 0.5768 | dt 5887.01ms | tok/s 696 | mfu 0.03% | r 3 | lb 1.017 | drop 3.9% | drop max 6.4% (L2) | bias 1.200 | load max/mean 1.52
+epoch 0 | step 1150 | loss 5.6978 | lr 4.0000e-04 (stable) | norm 0.5482 | dt 6078.65ms | tok/s 674 | mfu 0.03% | r 3 | lb 0.994 | drop 0.8% | drop max 3.0% (L2) | bias 1.220 | load max/mean 1.60
+epoch 0 | step 1160 | loss 5.9240 | lr 4.0000e-04 (stable) | norm 0.5773 | dt 4580.56ms | tok/s 894 | mfu 0.03% | r 1 | lb 1.020 | drop 2.1% | drop max 4.2% (L2) | bias 1.220 | load max/mean 1.56
+epoch 0 | step 1170 | loss 5.4853 | lr 4.0000e-04 (stable) | norm 0.5682 | dt 5500.97ms | tok/s 745 | mfu 0.03% | r 2 | lb 1.020 | drop 3.8% | drop max 7.4% (L2) | bias 1.240 | load max/mean 1.56
+epoch 0 | step 1180 | loss 5.7060 | lr 4.0000e-04 (stable) | norm 0.5686 | dt 5517.65ms | tok/s 742 | mfu 0.03% | r 2 | lb 1.021 | drop 2.2% | drop max 5.4% (L2) | bias 1.260 | load max/mean 1.66
+epoch 0 | step 1190 | loss 5.5199 | lr 4.0000e-04 (stable) | norm 0.5736 | dt 5590.94ms | tok/s 733 | mfu 0.03% | r 2 | lb 1.010 | drop 2.1% | drop max 6.5% (L2) | bias 1.280 | load max/mean 1.72
+step 1200 eval: train loss 5.6588, val loss 5.6279 (best 5.7288 at step 1000)
+router L 0 pre  | logit_mean -0.08 std 0.68 sat 0.2% | s 0.48 top1 0.80 sens 0.23 | marg 0.045 <2g 28.2% | bmarg 0.035 <2g 31.9% | load 1.36/0.72 | capdrop 0.7% (1st 0.0%) | bias spread 0.210
+router L 1 pre  | logit_mean -0.50 std 0.73 sat 0.0% | s 0.38 top1 0.77 sens 0.21 | marg 0.051 <2g 23.2% | bmarg 0.031 <2g 35.4% | load 1.33/0.67 | capdrop 0.8% (1st 0.0%) | bias spread 0.450
+router L 2 rec  | logit_mean -1.02 std 0.51 sat 0.0% | s 0.28 top1 0.52 sens 0.19 | marg 0.060 <2g 19.4% | bmarg 0.009 <2g 77.2% | load 1.58/0.65 | capdrop 3.2% (1st 0.0%) | bias spread 0.400
+router L 3 rec  | logit_mean -0.73 std 0.59 sat 0.0% | s 0.33 top1 0.64 sens 0.21 | marg 0.038 <2g 28.9% | bmarg 0.021 <2g 48.1% | load 1.53/0.58 | capdrop 1.8% (1st 0.0%) | bias spread 0.510
+router L 4 rec  | logit_mean -0.94 std 0.62 sat 0.0% | s 0.30 top1 0.58 sens 0.19 | marg 0.041 <2g 28.0% | bmarg 0.039 <2g 30.1% | load 1.34/0.61 | capdrop 1.0% (1st 0.0%) | bias spread 0.320
+router L 5 coda | logit_mean -0.82 std 0.69 sat 0.0% | s 0.32 top1 0.65 sens 0.20 | marg 0.045 <2g 26.2% | bmarg 0.044 <2g 26.4% | load 2.16/0.41 | capdrop 7.1% (1st 0.0%) | bias spread 0.300
+router worst | min mean_s 0.28 (L2) | min marg 0.038 (L3) | min bmarg 0.009 (L2) | max <2g 28.9% (L3) | max load 2.16 (L5) | max capdrop 7.1% (L5)
+epoch 0 | step 1200 | loss 5.9728 | lr 4.0000e-04 (stable) | norm 0.5817 | dt 4744.12ms | tok/s 863 | mfu 0.03% | r 1 | lb 1.016 | drop 3.1% | drop max 6.2% (L2) | bias 1.280 | load max/mean 2.00
+epoch 0 | step 1210 | loss 5.6058 | lr 4.0000e-04 (stable) | norm 0.5568 | dt 4753.17ms | tok/s 862 | mfu 0.03% | r 1 | lb 0.993 | drop 1.5% | drop max 6.5% (L2) | bias 1.280 | load max/mean 1.69
+epoch 0 | step 1220 | loss 5.7955 | lr 4.0000e-04 (stable) | norm 0.5761 | dt 5450.60ms | tok/s 751 | mfu 0.03% | r 2 | lb 1.006 | drop 1.9% | drop max 3.6% (L5) | bias 1.300 | load max/mean 1.61
+epoch 0 | step 1230 | loss 5.6805 | lr 4.0000e-04 (stable) | norm 0.5634 | dt 5572.35ms | tok/s 735 | mfu 0.03% | r 2 | lb 1.020 | drop 3.8% | drop max 10.5% (L2) | bias 1.290 | load max/mean 1.96
+epoch 0 | step 1240 | loss 5.8523 | lr 4.0000e-04 (stable) | norm 0.5868 | dt 5583.69ms | tok/s 734 | mfu 0.03% | r 2 | lb 1.035 | drop 5.4% | drop max 7.0% (L3) | bias 1.280 | load max/mean 1.91
+epoch 0 | step 1250 | loss 5.5087 | lr 4.0000e-04 (stable) | norm 0.5154 | dt 5852.92ms | tok/s 700 | mfu 0.03% | r 3 | lb 1.025 | drop 2.4% | drop max 5.1% (L2) | bias 1.320 | load max/mean 1.76
+epoch 0 | step 1260 | loss 5.6675 | lr 4.0000e-04 (stable) | norm 0.5784 | dt 4662.00ms | tok/s 879 | mfu 0.03% | r 1 | lb 1.006 | drop 1.9% | drop max 5.6% (L2) | bias 1.360 | load max/mean 1.53
+epoch 0 | step 1270 | loss 5.5102 | lr 4.0000e-04 (stable) | norm 0.5405 | dt 6105.35ms | tok/s 671 | mfu 0.03% | r 4 | lb 0.997 | drop 1.1% | drop max 2.5% (L2) | bias 1.340 | load max/mean 1.49
+epoch 0 | step 1280 | loss 5.6916 | lr 4.0000e-04 (stable) | norm 0.5662 | dt 5493.70ms | tok/s 746 | mfu 0.03% | r 2 | lb 0.994 | drop 1.3% | drop max 2.5% (L2) | bias 1.340 | load max/mean 1.45
+epoch 0 | step 1290 | loss 5.6267 | lr 4.0000e-04 (stable) | norm 0.5586 | dt 5374.33ms | tok/s 762 | mfu 0.03% | r 2 | lb 0.993 | drop 1.5% | drop max 4.2% (L2) | bias 1.360 | load max/mean 1.65
+step 1300 eval: train loss 5.6163, val loss 5.5779 (best 5.7288 at step 1000)
+router L 0 pre  | logit_mean -0.08 std 0.69 sat 0.1% | s 0.48 top1 0.80 sens 0.23 | marg 0.043 <2g 27.2% | bmarg 0.036 <2g 31.1% | load 1.26/0.71 | capdrop 0.0% (1st 0.0%) | bias spread 0.190
+router L 1 pre  | logit_mean -0.56 std 0.72 sat 0.0% | s 0.37 top1 0.76 sens 0.21 | marg 0.051 <2g 22.5% | bmarg 0.031 <2g 36.1% | load 1.23/0.70 | capdrop 0.0% (1st 0.0%) | bias spread 0.440
+router L 2 rec  | logit_mean -1.04 std 0.43 sat 0.0% | s 0.27 top1 0.45 sens 0.19 | marg 0.022 <2g 46.3% | bmarg 0.010 <2g 75.5% | load 1.44/0.52 | capdrop 1.8% (1st 0.0%) | bias spread 0.340
+router L 3 rec  | logit_mean -0.79 std 0.57 sat 0.0% | s 0.32 top1 0.58 sens 0.21 | marg 0.036 <2g 30.4% | bmarg 0.021 <2g 47.8% | load 1.52/0.64 | capdrop 2.3% (1st 0.0%) | bias spread 0.470
+router L 4 rec  | logit_mean -1.00 std 0.61 sat 0.0% | s 0.28 top1 0.56 sens 0.19 | marg 0.042 <2g 29.2% | bmarg 0.040 <2g 28.9% | load 1.49/0.66 | capdrop 2.6% (1st 0.0%) | bias spread 0.360
+router L 5 coda | logit_mean -0.85 std 0.68 sat 0.0% | s 0.31 top1 0.65 sens 0.19 | marg 0.049 <2g 23.4% | bmarg 0.046 <2g 24.8% | load 1.76/0.39 | capdrop 3.7% (1st 0.0%) | bias spread 0.320
+router worst | min mean_s 0.27 (L2) | min marg 0.022 (L2) | min bmarg 0.010 (L2) | max <2g 46.3% (L2) | max load 1.76 (L5) | max capdrop 3.7% (L5)
+epoch 0 | step 1300 | loss 5.7355 | lr 4.0000e-04 (stable) | norm 0.5496 | dt 6769.46ms | tok/s 605 | mfu 0.03% | r 2 | lb 1.005 | drop 0.9% | drop max 1.1% (L3) | bias 1.340 | load max/mean 1.42
+epoch 0 | step 1310 | loss 5.5649 | lr 4.0000e-04 (stable) | norm 0.5785 | dt 6251.72ms | tok/s 655 | mfu 0.03% | r 3 | lb 1.010 | drop 1.4% | drop max 4.5% (L2) | bias 1.400 | load max/mean 1.58
+epoch 0 | step 1320 | loss 5.8347 | lr 4.0000e-04 (stable) | norm 0.5921 | dt 6062.73ms | tok/s 676 | mfu 0.03% | r 2 | lb 1.016 | drop 0.7% | drop max 1.9% (L2) | bias 1.440 | load max/mean 1.34
+epoch 0 | step 1330 | loss 5.6902 | lr 4.0000e-04 (stable) | norm 0.5802 | dt 6173.70ms | tok/s 663 | mfu 0.03% | r 2 | lb 0.995 | drop 0.9% | drop max 3.8% (L2) | bias 1.440 | load max/mean 1.59
+epoch 0 | step 1340 | loss 5.5747 | lr 4.0000e-04 (stable) | norm 0.5573 | dt 7862.73ms | tok/s 521 | mfu 0.03% | r 3 | lb 1.020 | drop 2.4% | drop max 5.4% (L2) | bias 1.440 | load max/mean 1.44
+epoch 0 | step 1350 | loss 5.5431 | lr 4.0000e-04 (stable) | norm 0.5396 | dt 5765.83ms | tok/s 710 | mfu 0.03% | r 1 | lb 0.999 | drop 1.1% | drop max 2.6% (L3) | bias 1.460 | load max/mean 1.42
+epoch 0 | step 1360 | loss 5.7623 | lr 4.0000e-04 (stable) | norm 0.5712 | dt 5660.61ms | tok/s 724 | mfu 0.03% | r 2 | lb 0.997 | drop 1.7% | drop max 4.1% (L2) | bias 1.460 | load max/mean 1.52
+epoch 0 | step 1370 | loss 5.3819 | lr 4.0000e-04 (stable) | norm 0.5816 | dt 5716.40ms | tok/s 717 | mfu 0.03% | r 1 | lb 0.994 | drop 1.5% | drop max 5.6% (L2) | bias 1.440 | load max/mean 1.90
+epoch 0 | step 1380 | loss 5.4549 | lr 4.0000e-04 (stable) | norm 0.5978 | dt 5194.08ms | tok/s 789 | mfu 0.03% | r 1 | lb 1.029 | drop 2.7% | drop max 5.0% (L2) | bias 1.440 | load max/mean 1.73
+epoch 0 | step 1390 | loss 5.2242 | lr 4.0000e-04 (stable) | norm 0.5963 | dt 7612.21ms | tok/s 538 | mfu 0.03% | r 3 | lb 0.999 | drop 1.4% | drop max 4.4% (L2) | bias 1.460 | load max/mean 1.83
+step 1400 eval: train loss 5.5809, val loss 5.5340 (best 5.7288 at step 1000)
+router L 0 pre  | logit_mean -0.07 std 0.71 sat 0.1% | s 0.48 top1 0.81 sens 0.23 | marg 0.042 <2g 26.6% | bmarg 0.036 <2g 31.2% | load 1.36/0.66 | capdrop 0.7% (1st 0.0%) | bias spread 0.180
+router L 1 pre  | logit_mean -0.57 std 0.71 sat 0.0% | s 0.37 top1 0.77 sens 0.21 | marg 0.047 <2g 24.1% | bmarg 0.034 <2g 34.2% | load 1.49/0.70 | capdrop 1.5% (1st 0.0%) | bias spread 0.470
+router L 2 rec  | logit_mean -1.04 std 0.43 sat 0.0% | s 0.27 top1 0.43 sens 0.19 | marg 0.019 <2g 52.1% | bmarg 0.011 <2g 70.3% | load 1.80/0.47 | capdrop 5.0% (1st 0.0%) | bias spread 0.320
+router L 3 rec  | logit_mean -0.82 std 0.62 sat 0.0% | s 0.32 top1 0.59 sens 0.20 | marg 0.036 <2g 32.6% | bmarg 0.025 <2g 42.1% | load 1.72/0.46 | capdrop 3.0% (1st 0.0%) | bias spread 0.460
+router L 4 rec  | logit_mean -1.04 std 0.60 sat 0.0% | s 0.28 top1 0.55 sens 0.19 | marg 0.043 <2g 27.3% | bmarg 0.043 <2g 27.4% | load 1.49/0.56 | capdrop 2.6% (1st 0.0%) | bias spread 0.260
+router L 5 coda | logit_mean -0.93 std 0.68 sat 0.0% | s 0.30 top1 0.63 sens 0.19 | marg 0.047 <2g 25.4% | bmarg 0.046 <2g 26.0% | load 1.58/0.41 | capdrop 2.8% (1st 0.0%) | bias spread 0.230
+router worst | min mean_s 0.27 (L2) | min marg 0.019 (L2) | min bmarg 0.011 (L2) | max <2g 52.1% (L2) | max load 1.80 (L2) | max capdrop 5.0% (L2)
+epoch 0 | step 1400 | loss 5.5887 | lr 4.0000e-04 (stable) | norm 0.5411 | dt 7876.23ms | tok/s 520 | mfu 0.03% | r 4 | lb 1.009 | drop 1.2% | drop max 2.4% (L2) | bias 1.480 | load max/mean 1.50
+epoch 0 | step 1410 | loss 5.4167 | lr 4.0000e-04 (stable) | norm 0.5462 | dt 5990.71ms | tok/s 684 | mfu 0.03% | r 1 | lb 1.000 | drop 1.6% | drop max 6.9% (L2) | bias 1.490 | load max/mean 1.66
+epoch 0 | step 1420 | loss 5.5503 | lr 4.0000e-04 (stable) | norm 0.5626 | dt 6062.72ms | tok/s 676 | mfu 0.03% | r 1 | lb 1.003 | drop 0.8% | drop max 2.3% (L2) | bias 1.520 | load max/mean 1.46
+epoch 0 | step 1430 | loss 5.6346 | lr 4.0000e-04 (stable) | norm 0.5639 | dt 5713.39ms | tok/s 717 | mfu 0.03% | r 1 | lb 1.001 | drop 1.8% | drop max 3.3% (L2) | bias 1.530 | load max/mean 1.56
+epoch 0 | step 1440 | loss 5.4967 | lr 4.0000e-04 (stable) | norm 0.5658 | dt 6068.66ms | tok/s 675 | mfu 0.03% | r 1 | lb 1.001 | drop 1.2% | drop max 3.1% (L2) | bias 1.530 | load max/mean 1.42
+epoch 0 | step 1450 | loss 5.4921 | lr 4.0000e-04 (stable) | norm 0.5702 | dt 5506.82ms | tok/s 744 | mfu 0.03% | r 1 | lb 1.000 | drop 2.2% | drop max 8.7% (L2) | bias 1.540 | load max/mean 2.41
+epoch 0 | step 1460 | loss 5.5831 | lr 4.0000e-04 (stable) | norm 0.5542 | dt 9570.90ms | tok/s 428 | mfu 0.03% | r 4 | lb 0.993 | drop 1.2% | drop max 3.5% (L2) | bias 1.580 | load max/mean 1.65
+epoch 0 | step 1470 | loss 5.9152 | lr 4.0000e-04 (stable) | norm 0.6092 | dt 6366.92ms | tok/s 643 | mfu 0.03% | r 1 | lb 1.027 | drop 5.4% | drop max 7.7% (L2) | bias 1.600 | load max/mean 1.65
+epoch 0 | step 1480 | loss 5.6076 | lr 4.0000e-04 (stable) | norm 0.5777 | dt 5581.87ms | tok/s 734 | mfu 0.03% | r 1 | lb 1.012 | drop 2.2% | drop max 5.0% (L2) | bias 1.600 | load max/mean 1.80
+epoch 0 | step 1490 | loss 5.4695 | lr 4.0000e-04 (stable) | norm 0.6150 | dt 7392.78ms | tok/s 554 | mfu 0.03% | r 2 | lb 1.009 | drop 1.9% | drop max 2.9% (L2) | bias 1.600 | load max/mean 1.35
+step 1500 eval: train loss 5.5580, val loss 5.4941 (best 5.4941 at step 1500)
+router L 0 pre  | logit_mean -0.08 std 0.72 sat 0.1% | s 0.48 top1 0.81 sens 0.22 | marg 0.042 <2g 27.9% | bmarg 0.038 <2g 31.0% | load 1.40/0.58 | capdrop 1.2% (1st 0.0%) | bias spread 0.200
+router L 1 pre  | logit_mean -0.60 std 0.72 sat 0.0% | s 0.36 top1 0.77 sens 0.21 | marg 0.047 <2g 28.1% | bmarg 0.040 <2g 28.5% | load 1.41/0.61 | capdrop 1.0% (1st 0.0%) | bias spread 0.420
+router L 2 rec  | logit_mean -1.07 std 0.58 sat 0.0% | s 0.27 top1 0.54 sens 0.18 | marg 0.071 <2g 17.6% | bmarg 0.011 <2g 73.7% | load 1.72/0.36 | capdrop 8.6% (1st 0.0%) | bias spread 0.470
+router L 3 rec  | logit_mean -0.82 std 0.60 sat 0.0% | s 0.32 top1 0.59 sens 0.20 | marg 0.039 <2g 28.3% | bmarg 0.024 <2g 43.1% | load 1.50/0.53 | capdrop 2.3% (1st 0.0%) | bias spread 0.510
+router L 4 rec  | logit_mean -1.10 std 0.62 sat 0.0% | s 0.26 top1 0.55 sens 0.18 | marg 0.042 <2g 27.7% | bmarg 0.040 <2g 28.4% | load 1.56/0.61 | capdrop 3.9% (1st 0.0%) | bias spread 0.270
+router L 5 coda | logit_mean -0.98 std 0.69 sat 0.0% | s 0.29 top1 0.63 sens 0.19 | marg 0.045 <2g 25.6% | bmarg 0.048 <2g 25.7% | load 1.51/0.36 | capdrop 3.3% (1st 0.0%) | bias spread 0.190
+router worst | min mean_s 0.26 (L4) | min marg 0.039 (L3) | min bmarg 0.011 (L2) | max <2g 28.3% (L3) | max load 1.72 (L2) | max capdrop 8.6% (L2)
+saved ckpt.pt and best.pt to E:\AI_ML\Prac\nanogpt_project\experiments\run5_fix_ablation\out\OLD
+epoch 0 | step 1500 | loss 5.6939 | lr 4.0000e-04 (stable) | norm 0.6199 | dt 7325.86ms | tok/s 559 | mfu 0.03% | r 2 | lb 1.006 | drop 2.2% | drop max 6.4% (L2) | bias 1.620 | load max/mean 1.71
+epoch 0 | step 1510 | loss 5.6375 | lr 4.0000e-04 (stable) | norm 0.5631 | dt 7700.87ms | tok/s 532 | mfu 0.03% | r 3 | lb 1.027 | drop 2.2% | drop max 3.8% (L2) | bias 1.620 | load max/mean 1.53
+epoch 0 | step 1520 | loss 5.6413 | lr 4.0000e-04 (stable) | norm 0.5668 | dt 6096.68ms | tok/s 672 | mfu 0.03% | r 1 | lb 1.013 | drop 1.3% | drop max 3.4% (L2) | bias 1.600 | load max/mean 1.57
+epoch 0 | step 1530 | loss 5.6144 | lr 4.0000e-04 (stable) | norm 0.5989 | dt 5929.04ms | tok/s 691 | mfu 0.03% | r 1 | lb 1.006 | drop 1.7% | drop max 4.1% (L2) | bias 1.600 | load max/mean 1.69
+epoch 0 | step 1540 | loss 5.3488 | lr 4.0000e-04 (stable) | norm 0.5754 | dt 5925.42ms | tok/s 691 | mfu 0.03% | r 1 | lb 1.005 | drop 1.7% | drop max 7.7% (L2) | bias 1.620 | load max/mean 2.29
+epoch 0 | step 1550 | loss 5.5462 | lr 4.0000e-04 (stable) | norm 0.6263 | dt 7549.00ms | tok/s 543 | mfu 0.02% | r 3 | lb 1.018 | drop 1.9% | drop max 4.1% (L2) | bias 1.620 | load max/mean 1.41
+epoch 0 | step 1560 | loss 5.4777 | lr 4.0000e-04 (stable) | norm 0.5583 | dt 5762.20ms | tok/s 711 | mfu 0.03% | r 1 | lb 1.009 | drop 0.8% | drop max 2.0% (L2) | bias 1.630 | load max/mean 1.46
+epoch 0 | step 1570 | loss 5.5512 | lr 4.0000e-04 (stable) | norm 0.5493 | dt 7099.22ms | tok/s 577 | mfu 0.03% | r 3 | lb 0.981 | drop 0.9% | drop max 2.8% (L2) | bias 1.630 | load max/mean 1.45
+epoch 0 | step 1580 | loss 5.4403 | lr 4.0000e-04 (stable) | norm 0.5828 | dt 5411.29ms | tok/s 757 | mfu 0.03% | r 1 | lb 1.019 | drop 1.6% | drop max 3.9% (L2) | bias 1.650 | load max/mean 1.50
+epoch 0 | step 1590 | loss 5.4328 | lr 4.0000e-04 (stable) | norm 0.6107 | dt 4865.30ms | tok/s 842 | mfu 0.03% | r 1 | lb 1.000 | drop 1.4% | drop max 3.2% (L2) | bias 1.640 | load max/mean 1.42
+step 1600 eval: train loss 5.5141, val loss 5.4593 (best 5.4941 at step 1500)
+router L 0 pre  | logit_mean -0.10 std 0.74 sat 0.1% | s 0.47 top1 0.81 sens 0.22 | marg 0.039 <2g 30.2% | bmarg 0.035 <2g 31.2% | load 1.42/0.71 | capdrop 1.9% (1st 0.0%) | bias spread 0.150
+router L 1 pre  | logit_mean -0.67 std 0.71 sat 0.0% | s 0.35 top1 0.75 sens 0.20 | marg 0.055 <2g 21.3% | bmarg 0.041 <2g 28.2% | load 1.26/0.68 | capdrop 0.1% (1st 0.0%) | bias spread 0.440
+router L 2 rec  | logit_mean -1.10 std 0.57 sat 0.0% | s 0.26 top1 0.54 sens 0.18 | marg 0.062 <2g 15.4% | bmarg 0.011 <2g 73.6% | load 1.46/0.45 | capdrop 2.4% (1st 0.0%) | bias spread 0.440
+router L 3 rec  | logit_mean -0.84 std 0.72 sat 0.1% | s 0.32 top1 0.61 sens 0.20 | marg 0.036 <2g 31.5% | bmarg 0.022 <2g 47.4% | load 1.26/0.70 | capdrop 0.0% (1st 0.0%) | bias spread 0.540
+router L 4 rec  | logit_mean -1.16 std 0.64 sat 0.0% | s 0.26 top1 0.53 sens 0.18 | marg 0.038 <2g 29.8% | bmarg 0.039 <2g 31.7% | load 1.46/0.63 | capdrop 2.4% (1st 0.0%) | bias spread 0.240
+router L 5 coda | logit_mean -1.06 std 0.71 sat 0.0% | s 0.28 top1 0.61 sens 0.18 | marg 0.048 <2g 23.1% | bmarg 0.048 <2g 22.7% | load 1.49/0.53 | capdrop 3.5% (1st 0.0%) | bias spread 0.220
+router worst | min mean_s 0.26 (L4) | min marg 0.036 (L3) | min bmarg 0.011 (L2) | max <2g 31.5% (L3) | max load 1.49 (L5) | max capdrop 3.5% (L5)
+epoch 0 | step 1600 | loss 5.5374 | lr 4.0000e-04 (decay) | norm 0.6001 | dt 6202.13ms | tok/s 660 | mfu 0.03% | r 4 | lb 1.053 | drop 3.4% | drop max 5.1% (L2) | bias 1.660 | load max/mean 1.64
+epoch 0 | step 1610 | loss 5.5116 | lr 3.9000e-04 (decay) | norm 0.5826 | dt 5975.45ms | tok/s 685 | mfu 0.03% | r 3 | lb 1.008 | drop 2.3% | drop max 4.4% (L2) | bias 1.670 | load max/mean 1.51
+epoch 0 | step 1620 | loss 5.3593 | lr 3.8000e-04 (decay) | norm 0.5647 | dt 4775.63ms | tok/s 858 | mfu 0.03% | r 1 | lb 0.994 | drop 2.1% | drop max 7.9% (L2) | bias 1.690 | load max/mean 1.93
+epoch 0 | step 1630 | loss 5.4396 | lr 3.7000e-04 (decay) | norm 0.5795 | dt 5466.00ms | tok/s 749 | mfu 0.03% | r 2 | lb 1.015 | drop 1.6% | drop max 4.3% (L2) | bias 1.710 | load max/mean 1.60
+epoch 0 | step 1640 | loss 5.5185 | lr 3.6000e-04 (decay) | norm 0.6148 | dt 5718.77ms | tok/s 716 | mfu 0.03% | r 3 | lb 1.027 | drop 2.0% | drop max 5.0% (L2) | bias 1.700 | load max/mean 1.57
+epoch 0 | step 1650 | loss 5.3579 | lr 3.5000e-04 (decay) | norm 0.5689 | dt 4974.41ms | tok/s 823 | mfu 0.03% | r 1 | lb 0.999 | drop 1.8% | drop max 3.4% (L2) | bias 1.740 | load max/mean 1.53
+epoch 0 | step 1660 | loss 5.5000 | lr 3.4000e-04 (decay) | norm 0.6133 | dt 5605.82ms | tok/s 731 | mfu 0.03% | r 2 | lb 0.998 | drop 1.2% | drop max 3.7% (L2) | bias 1.740 | load max/mean 1.74
+epoch 0 | step 1670 | loss 5.4121 | lr 3.3000e-04 (decay) | norm 0.6262 | dt 6167.15ms | tok/s 664 | mfu 0.03% | r 3 | lb 1.006 | drop 2.0% | drop max 3.2% (L2) | bias 1.740 | load max/mean 1.57
+epoch 0 | step 1680 | loss 5.5894 | lr 3.2000e-04 (decay) | norm 0.5913 | dt 6091.75ms | tok/s 672 | mfu 0.03% | r 4 | lb 1.003 | drop 1.0% | drop max 2.9% (L2) | bias 1.740 | load max/mean 1.44
+epoch 0 | step 1690 | loss 5.5201 | lr 3.1000e-04 (decay) | norm 0.6256 | dt 6292.18ms | tok/s 651 | mfu 0.03% | r 4 | lb 1.012 | drop 3.3% | drop max 5.0% (L2) | bias 1.740 | load max/mean 1.82
+step 1700 eval: train loss 5.4671, val loss 5.4128 (best 5.4941 at step 1500)
+router L 0 pre  | logit_mean -0.09 std 0.74 sat 0.1% | s 0.48 top1 0.81 sens 0.22 | marg 0.050 <2g 23.6% | bmarg 0.041 <2g 27.7% | load 1.60/0.66 | capdrop 3.2% (1st 0.0%) | bias spread 0.170
+router L 1 pre  | logit_mean -0.68 std 0.73 sat 0.0% | s 0.35 top1 0.75 sens 0.20 | marg 0.054 <2g 20.5% | bmarg 0.037 <2g 31.7% | load 1.36/0.71 | capdrop 0.9% (1st 0.0%) | bias spread 0.390
+router L 2 rec  | logit_mean -1.12 std 0.50 sat 0.0% | s 0.26 top1 0.50 sens 0.18 | marg 0.057 <2g 18.5% | bmarg 0.011 <2g 71.3% | load 1.93/0.39 | capdrop 7.3% (1st 0.0%) | bias spread 0.420
+router L 3 rec  | logit_mean -0.90 std 0.67 sat 0.0% | s 0.31 top1 0.60 sens 0.19 | marg 0.037 <2g 31.1% | bmarg 0.024 <2g 43.7% | load 1.43/0.58 | capdrop 1.8% (1st 0.0%) | bias spread 0.560
+router L 4 rec  | logit_mean -1.16 std 0.58 sat 0.0% | s 0.25 top1 0.51 sens 0.18 | marg 0.043 <2g 27.0% | bmarg 0.042 <2g 29.4% | load 1.62/0.49 | capdrop 3.8% (1st 0.0%) | bias spread 0.260
+router L 5 coda | logit_mean -1.13 std 0.68 sat 0.0% | s 0.26 top1 0.59 sens 0.18 | marg 0.047 <2g 24.9% | bmarg 0.047 <2g 24.3% | load 2.03/0.33 | capdrop 6.6% (1st 0.0%) | bias spread 0.170
+router worst | min mean_s 0.25 (L4) | min marg 0.037 (L3) | min bmarg 0.011 (L2) | max <2g 31.1% (L3) | max load 2.03 (L5) | max capdrop 7.3% (L2)
+epoch 0 | step 1700 | loss 5.4556 | lr 3.0000e-04 (decay) | norm 0.5946 | dt 5266.19ms | tok/s 778 | mfu 0.03% | r 2 | lb 1.004 | drop 2.2% | drop max 4.5% (L2) | bias 1.740 | load max/mean 1.57
+epoch 0 | step 1710 | loss 5.4756 | lr 2.9000e-04 (decay) | norm 0.5941 | dt 6011.37ms | tok/s 681 | mfu 0.03% | r 3 | lb 1.017 | drop 1.5% | drop max 2.7% (L2) | bias 1.760 | load max/mean 1.32
+epoch 0 | step 1720 | loss 5.5078 | lr 2.8000e-04 (decay) | norm 0.5907 | dt 5627.14ms | tok/s 728 | mfu 0.03% | r 3 | lb 1.021 | drop 3.8% | drop max 6.1% (L2) | bias 1.760 | load max/mean 1.64
+epoch 0 | step 1730 | loss 5.5034 | lr 2.7000e-04 (decay) | norm 0.5827 | dt 4541.18ms | tok/s 902 | mfu 0.03% | r 1 | lb 1.014 | drop 1.3% | drop max 3.6% (L2) | bias 1.770 | load max/mean 1.65
+epoch 0 | step 1740 | loss 5.5182 | lr 2.6000e-04 (decay) | norm 0.5762 | dt 5644.29ms | tok/s 726 | mfu 0.03% | r 2 | lb 1.002 | drop 0.4% | drop max 0.6% (L4) | bias 1.770 | load max/mean 1.30
+epoch 0 | step 1750 | loss 5.4868 | lr 2.5000e-04 (decay) | norm 0.5726 | dt 4694.49ms | tok/s 873 | mfu 0.03% | r 1 | lb 0.998 | drop 0.7% | drop max 1.7% (L2) | bias 1.780 | load max/mean 1.49
+epoch 0 | step 1760 | loss 5.2773 | lr 2.4000e-04 (decay) | norm 0.5719 | dt 5869.86ms | tok/s 698 | mfu 0.03% | r 3 | lb 1.003 | drop 1.0% | drop max 2.1% (L2) | bias 1.800 | load max/mean 1.41
+epoch 0 | step 1770 | loss 5.3294 | lr 2.3000e-04 (decay) | norm 0.5638 | dt 5819.69ms | tok/s 704 | mfu 0.03% | r 3 | lb 1.006 | drop 0.9% | drop max 2.4% (L2) | bias 1.800 | load max/mean 1.42
+epoch 0 | step 1780 | loss 5.2479 | lr 2.2000e-04 (decay) | norm 0.5626 | dt 5892.51ms | tok/s 695 | mfu 0.03% | r 3 | lb 0.997 | drop 1.4% | drop max 2.6% (L5) | bias 1.800 | load max/mean 1.50
+epoch 0 | step 1790 | loss 5.3009 | lr 2.1000e-04 (decay) | norm 0.6005 | dt 4611.70ms | tok/s 888 | mfu 0.03% | r 1 | lb 1.011 | drop 0.8% | drop max 1.6% (L2) | bias 1.800 | load max/mean 1.40
+step 1800 eval: train loss 5.4170, val loss 5.3657 (best 5.4941 at step 1500)
+router L 0 pre  | logit_mean -0.09 std 0.73 sat 0.1% | s 0.48 top1 0.81 sens 0.22 | marg 0.048 <2g 25.0% | bmarg 0.039 <2g 29.4% | load 1.63/0.66 | capdrop 3.0% (1st 0.0%) | bias spread 0.120
+router L 1 pre  | logit_mean -0.71 std 0.75 sat 0.0% | s 0.34 top1 0.75 sens 0.20 | marg 0.051 <2g 23.2% | bmarg 0.035 <2g 31.1% | load 1.36/0.71 | capdrop 0.7% (1st 0.0%) | bias spread 0.440
+router L 2 rec  | logit_mean -1.15 std 0.58 sat 0.0% | s 0.25 top1 0.52 sens 0.18 | marg 0.048 <2g 22.7% | bmarg 0.011 <2g 70.7% | load 1.64/0.51 | capdrop 6.8% (1st 0.0%) | bias spread 0.440
+router L 3 rec  | logit_mean -0.94 std 0.64 sat 0.0% | s 0.30 top1 0.57 sens 0.19 | marg 0.032 <2g 35.4% | bmarg 0.023 <2g 45.4% | load 1.52/0.66 | capdrop 2.1% (1st 0.0%) | bias spread 0.520
+router L 4 rec  | logit_mean -1.20 std 0.60 sat 0.0% | s 0.25 top1 0.51 sens 0.17 | marg 0.041 <2g 28.2% | bmarg 0.042 <2g 27.6% | load 1.52/0.64 | capdrop 3.3% (1st 0.0%) | bias spread 0.240
+router L 5 coda | logit_mean -1.17 std 0.69 sat 0.1% | s 0.26 top1 0.60 sens 0.17 | marg 0.046 <2g 25.4% | bmarg 0.048 <2g 24.4% | load 1.68/0.39 | capdrop 5.4% (1st 0.0%) | bias spread 0.260
+router worst | min mean_s 0.25 (L4) | min marg 0.032 (L3) | min bmarg 0.011 (L2) | max <2g 35.4% (L3) | max load 1.68 (L5) | max capdrop 6.8% (L2)
+epoch 0 | step 1800 | loss 5.3476 | lr 2.0000e-04 (decay) | norm 0.6041 | dt 5718.68ms | tok/s 716 | mfu 0.03% | r 2 | lb 1.018 | drop 1.8% | drop max 3.2% (L2) | bias 1.820 | load max/mean 1.52
+epoch 0 | step 1810 | loss 5.5563 | lr 1.9000e-04 (decay) | norm 0.6216 | dt 6141.18ms | tok/s 667 | mfu 0.03% | r 4 | lb 1.007 | drop 1.6% | drop max 2.0% (L5) | bias 1.820 | load max/mean 1.40
+epoch 0 | step 1820 | loss 5.4576 | lr 1.8000e-04 (decay) | norm 0.5818 | dt 6311.30ms | tok/s 649 | mfu 0.03% | r 4 | lb 0.989 | drop 1.0% | drop max 3.5% (L2) | bias 1.830 | load max/mean 1.50
+epoch 0 | step 1830 | loss 5.2826 | lr 1.7000e-04 (decay) | norm 0.6006 | dt 5133.54ms | tok/s 798 | mfu 0.03% | r 1 | lb 1.019 | drop 0.9% | drop max 4.5% (L2) | bias 1.850 | load max/mean 1.52
+epoch 0 | step 1840 | loss 5.4726 | lr 1.6000e-04 (decay) | norm 0.6047 | dt 5824.82ms | tok/s 703 | mfu 0.03% | r 3 | lb 1.017 | drop 4.8% | drop max 7.5% (L4) | bias 1.850 | load max/mean 1.74
+epoch 0 | step 1850 | loss 5.5212 | lr 1.5000e-04 (decay) | norm 0.5810 | dt 6704.96ms | tok/s 611 | mfu 0.03% | r 4 | lb 1.021 | drop 1.4% | drop max 2.3% (L2) | bias 1.840 | load max/mean 1.20
+epoch 0 | step 1860 | loss 5.3542 | lr 1.4000e-04 (decay) | norm 0.6243 | dt 6363.86ms | tok/s 644 | mfu 0.03% | r 4 | lb 0.999 | drop 0.9% | drop max 2.0% (L2) | bias 1.860 | load max/mean 1.44
+epoch 0 | step 1870 | loss 5.2333 | lr 1.3000e-04 (decay) | norm 0.5979 | dt 6416.27ms | tok/s 638 | mfu 0.03% | r 4 | lb 1.012 | drop 2.4% | drop max 5.4% (L2) | bias 1.880 | load max/mean 1.54
+epoch 0 | step 1880 | loss 5.4050 | lr 1.2000e-04 (decay) | norm 0.5822 | dt 6497.39ms | tok/s 630 | mfu 0.03% | r 4 | lb 1.007 | drop 2.5% | drop max 4.1% (L2) | bias 1.880 | load max/mean 1.63
+epoch 0 | step 1890 | loss 5.2746 | lr 1.1000e-04 (decay) | norm 0.6236 | dt 6403.28ms | tok/s 640 | mfu 0.03% | r 4 | lb 1.019 | drop 2.4% | drop max 3.3% (L3) | bias 1.900 | load max/mean 1.60
+step 1900 eval: train loss 5.3699, val loss 5.3137 (best 5.4941 at step 1500)
+router L 0 pre  | logit_mean -0.10 std 0.73 sat 0.1% | s 0.48 top1 0.81 sens 0.22 | marg 0.047 <2g 25.4% | bmarg 0.039 <2g 30.0% | load 1.56/0.54 | capdrop 3.4% (1st 0.0%) | bias spread 0.150
+router L 1 pre  | logit_mean -0.73 std 0.74 sat 0.0% | s 0.34 top1 0.75 sens 0.20 | marg 0.054 <2g 20.2% | bmarg 0.037 <2g 31.1% | load 1.45/0.64 | capdrop 1.3% (1st 0.0%) | bias spread 0.450
+router L 2 rec  | logit_mean -1.19 std 0.51 sat 0.0% | s 0.24 top1 0.47 sens 0.18 | marg 0.038 <2g 30.5% | bmarg 0.011 <2g 71.5% | load 1.89/0.53 | capdrop 7.0% (1st 0.0%) | bias spread 0.420
+router L 3 rec  | logit_mean -0.97 std 0.60 sat 0.0% | s 0.29 top1 0.57 sens 0.19 | marg 0.034 <2g 33.7% | bmarg 0.023 <2g 44.6% | load 1.46/0.52 | capdrop 1.3% (1st 0.0%) | bias spread 0.510
+router L 4 rec  | logit_mean -1.24 std 0.58 sat 0.0% | s 0.24 top1 0.50 sens 0.17 | marg 0.043 <2g 27.5% | bmarg 0.041 <2g 27.8% | load 1.73/0.51 | capdrop 6.6% (1st 0.0%) | bias spread 0.240
+router L 5 coda | logit_mean -1.19 std 0.70 sat 0.1% | s 0.25 top1 0.59 sens 0.17 | marg 0.048 <2g 25.5% | bmarg 0.048 <2g 23.7% | load 1.56/0.30 | capdrop 5.1% (1st 0.0%) | bias spread 0.160
+router worst | min mean_s 0.24 (L4) | min marg 0.034 (L3) | min bmarg 0.011 (L2) | max <2g 33.7% (L3) | max load 1.89 (L2) | max capdrop 7.0% (L2)
+epoch 0 | step 1900 | loss 5.2839 | lr 1.0000e-04 (decay) | norm 0.5931 | dt 6283.29ms | tok/s 652 | mfu 0.03% | r 4 | lb 0.994 | drop 1.1% | drop max 3.2% (L2) | bias 1.900 | load max/mean 1.50
+epoch 0 | step 1910 | loss 5.2478 | lr 9.0000e-05 (decay) | norm 0.6347 | dt 4729.01ms | tok/s 866 | mfu 0.03% | r 1 | lb 1.009 | drop 1.2% | drop max 2.8% (L5) | bias 1.900 | load max/mean 1.70
+epoch 0 | step 1920 | loss 5.2255 | lr 8.0000e-05 (decay) | norm 0.5933 | dt 5508.79ms | tok/s 744 | mfu 0.03% | r 2 | lb 1.009 | drop 1.5% | drop max 2.4% (L2) | bias 1.900 | load max/mean 1.50
+epoch 0 | step 1930 | loss 5.1050 | lr 7.0000e-05 (decay) | norm 0.6186 | dt 6395.34ms | tok/s 640 | mfu 0.03% | r 4 | lb 1.028 | drop 4.4% | drop max 7.3% (L2) | bias 1.920 | load max/mean 1.82
+epoch 0 | step 1940 | loss 5.4220 | lr 6.0000e-05 (decay) | norm 0.6273 | dt 5912.22ms | tok/s 693 | mfu 0.03% | r 4 | lb 1.002 | drop 3.0% | drop max 6.1% (L2) | bias 1.920 | load max/mean 1.79
+epoch 0 | step 1950 | loss 5.1556 | lr 5.0000e-05 (decay) | norm 0.5604 | dt 6315.19ms | tok/s 649 | mfu 0.03% | r 4 | lb 1.001 | drop 1.6% | drop max 2.5% (L2) | bias 1.940 | load max/mean 1.44
+epoch 0 | step 1960 | loss 5.3222 | lr 4.0000e-05 (decay) | norm 0.5618 | dt 5418.78ms | tok/s 756 | mfu 0.03% | r 2 | lb 1.020 | drop 0.6% | drop max 2.6% (L5) | bias 1.940 | load max/mean 1.62
+epoch 0 | step 1970 | loss 5.3155 | lr 3.0000e-05 (decay) | norm 0.5671 | dt 4831.87ms | tok/s 848 | mfu 0.03% | r 1 | lb 0.999 | drop 0.4% | drop max 1.9% (L2) | bias 1.960 | load max/mean 1.48
+epoch 0 | step 1980 | loss 5.5196 | lr 2.0000e-05 (decay) | norm 0.6097 | dt 5750.44ms | tok/s 712 | mfu 0.03% | r 3 | lb 1.006 | drop 1.5% | drop max 3.9% (L2) | bias 1.960 | load max/mean 1.47
+epoch 0 | step 1990 | loss 5.2720 | lr 1.0000e-05 (decay) | norm 0.6056 | dt 5784.14ms | tok/s 708 | mfu 0.03% | r 3 | lb 0.993 | drop 1.5% | drop max 4.2% (L2) | bias 1.960 | load max/mean 1.66
+step 2000 done: train loss 5.3465, val loss 5.2877 (best 5.2877 at step 2000)
+router L 0 pre  | logit_mean -0.10 std 0.73 sat 0.1% | s 0.48 top1 0.81 sens 0.22 | marg 0.047 <2g 25.2% | bmarg 0.038 <2g 30.1% | load 1.49/0.66 | capdrop 1.5% (1st 0.0%) | bias spread 0.130
+router L 1 pre  | logit_mean -0.72 std 0.74 sat 0.0% | s 0.34 top1 0.75 sens 0.20 | marg 0.052 <2g 23.9% | bmarg 0.036 <2g 33.1% | load 1.23/0.74 | capdrop 0.0% (1st 0.0%) | bias spread 0.410
+router L 2 rec  | logit_mean -1.19 std 0.45 sat 0.0% | s 0.24 top1 0.46 sens 0.18 | marg 0.035 <2g 31.4% | bmarg 0.012 <2g 70.0% | load 1.59/0.43 | capdrop 5.1% (1st 0.0%) | bias spread 0.420
+router L 3 rec  | logit_mean -0.98 std 0.62 sat 0.0% | s 0.29 top1 0.59 sens 0.19 | marg 0.037 <2g 30.5% | bmarg 0.024 <2g 43.7% | load 1.44/0.53 | capdrop 2.0% (1st 0.0%) | bias spread 0.530
+router L 4 rec  | logit_mean -1.24 std 0.58 sat 0.0% | s 0.24 top1 0.50 sens 0.17 | marg 0.041 <2g 29.4% | bmarg 0.042 <2g 28.5% | load 1.69/0.50 | capdrop 3.2% (1st 0.0%) | bias spread 0.190
+router L 5 coda | logit_mean -1.20 std 0.70 sat 0.0% | s 0.25 top1 0.59 sens 0.17 | marg 0.050 <2g 22.9% | bmarg 0.050 <2g 23.6% | load 1.45/0.41 | capdrop 2.9% (1st 0.0%) | bias spread 0.160
+router worst | min mean_s 0.24 (L4) | min marg 0.035 (L2) | min bmarg 0.012 (L2) | max <2g 31.4% (L2) | max load 1.69 (L4) | max capdrop 5.1% (L2)
+saved ckpt.pt and best.pt to E:\AI_ML\Prac\nanogpt_project\experiments\run5_fix_ablation\out\OLD
+training finished: best val loss 5.2877 at step 2000 (epoch 0)

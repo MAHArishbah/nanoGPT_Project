@@ -1,0 +1,104 @@
+R5_BASE_1337 | --loop add --seed 1337 --save-model ckpt/R5_BASE_1337.pt --eval-interval 150
+R5_BASE_1338 | --loop add --seed 1338
+R5_BASE_1339 | --loop add --seed 1339
+ODEF_1337 | --loop ode_flow --seed 1337 --save-model ckpt/ODEF_1337.pt --eval-interval 150
+ODEP_1337 | --loop ode_pure --seed 1337 --save-model ckpt/ODEP_1337.pt --eval-interval 150
+RT_1337 | --loop rt --seed 1337 --save-model ckpt/RT_1337.pt --eval-interval 150
+ODEF_1338 | --loop ode_flow --seed 1338 --eval-interval 150
+ODEF_1339 | --loop ode_flow --seed 1339 --eval-interval 150
+ODERT_1337 | --loop ode_rt --seed 1337 --eval-interval 150
+KM_1337 | --loop km --seed 1337 --save-model ckpt/KM_1337.pt --eval-interval 150
+ODEPC_1337 | --loop ode_pc --seed 1337 --eval-interval 150
+SDE_1337 | --loop sde --seed 1337 --eval-interval 150
+ODEFP_1337 | --loop ode_fp --seed 1337 --eval-interval 150
+RTR8_1337 | --loop add --seed 1337 --r-train 1,2,3,4,6,8 --eval-interval 150
+ADDFILM_1337 | --loop add_film --seed 1337 --eval-interval 150
+ODEFB32_1337 | --loop ode_flow --opt film_hidden=32 --seed 1337 --eval-interval 150
+ADDFILM_1338 | --loop add_film --seed 1338 --eval-interval 150
+ADDFILM_1339 | --loop add_film --seed 1339 --eval-interval 150
+ADDFILM_TC_1337 | --loop add_film --opt tmode=const --seed 1337 --eval-interval 150
+ADDFILM_ABS_1337 | --loop add_film --opt tmode=abs --seed 1337 --eval-interval 150
+ADDFILM_B32_1337 | --loop add_film --opt film_hidden=32 --seed 1337 --eval-interval 150
+ADDAFF_1337 | --loop add_aff --seed 1337 --eval-interval 150
+ADDSHIFT_1337 | --loop add_aff --opt aff=shift --seed 1337 --eval-interval 150
+FDSM_1337 | --loop add_film --opt dsm_lam=0.1 --seed 1337 --eval-interval 150
+FRTR8_1337 | --loop add_film --r-train 1,2,3,4,6,8 --seed 1337 --eval-interval 150
+ADDAFF_LR10_1337 | --loop add_aff --opt aff_lr=10 --seed 1337 --eval-interval 150
+ADDAFF_LR30_1337 | --loop add_aff --opt aff_lr=30 --seed 1337 --eval-interval 150
+FDSM_1338 | --loop add_film --opt dsm_lam=0.1 --seed 1338 --eval-interval 150
+FDSM_1339 | --loop add_film --opt dsm_lam=0.1 --seed 1339 --eval-interval 150
+DSM_1337 | --loop add --opt dsm_lam=0.1 --seed 1337 --eval-interval 150
+FDSM03_1337 | --loop add_film --opt dsm_lam=0.3 --seed 1337 --eval-interval 150
+ADDAFF_LR100_1337 | --loop add_aff --opt aff_lr=100 --seed 1337 --eval-interval 150
+FW_BASE_1337 | --loop add --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_ADDFILM_1337 | --loop add_film --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_BASE_1338 | --loop add --seed 1338 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_ADDFILM_1338 | --loop add_film --seed 1338 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_BASE_1339 | --loop add --seed 1339 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_ADDFILM_1339 | --loop add_film --seed 1339 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+ADDTAFF30_1337 | --loop add_taff --opt aff_lr=30 --seed 1337 --eval-interval 150
+ADDAFF_LR30_1338 | --loop add_aff --opt aff_lr=30 --seed 1338 --eval-interval 150
+ADDAFF_LR30_1339 | --loop add_aff --opt aff_lr=30 --seed 1339 --eval-interval 150
+L900_BASE_1337 | --loop add --seed 1337 --steps 900 --eval-interval 300
+L900_ADDFILM_1337 | --loop add_film --seed 1337 --steps 900 --eval-interval 300
+FW_BD_HY_K4_1337 | --bd --K 4 --opt mixers=a,s,s,s,a --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_BD_HY_K1_1337 | --bd --K 1 --opt mixers=a,s,s,s,a --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_BD_TF_K4_1337 | --bd --K 4 --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_BD_TF_K1_1337 | --bd --K 1 --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_BD_HY_K1T1_1337 | --bd --K 1 --t-clip 1,1 --opt mixers=a,s,s,s,a --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_BD_HY_K4CLIP_1337 | --bd --K 4 --t-clip 0.3,0.8 --opt mixers=a,s,s,s,a --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_BD_HY_K4CI_1337 | --bd --K 4 --head-mask causal --opt mixers=a,s,s,s,a --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_BD_HY_K16_1337 | --bd --K 16 --opt mixers=a,s,s,s,a --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_BD_TF_K4CLIP_1337 | --bd --K 4 --t-clip 0.3,0.8 --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_BD_TF_K1T1_1337 | --bd --K 1 --t-clip 1,1 --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_HY_SPRE_1337 | --loop add --opt mixers=s,a,a,a,a --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_HY_SMID_1337 | --loop add --opt mixers=a,a,s,a,a --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_HY_PAR_1337 | --loop add --opt mixers=a,p,p,p,a --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_HY_SCORE_1337 | --loop add --opt mixers=a,s,s,s,a --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_HY_SCODA_1337 | --loop add --opt mixers=a,a,a,a,s --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_MDLM_TF_1337 | --mdlm --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_MAR_V_1337 | --mar --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_MDLM_HY_1337 | --mdlm --opt mixers=a,s,s,s,a --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_MAR_EPS_1337 | --mar --param eps --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_MAR_V_ODECE_1337 | --mar --ce-mode ode --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_MDLM_TF_NOADA_1337 | --mdlm --no-adaln --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_MAR_V_CE0_1337 | --mar --ce-lam 0 --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_DIFF_1337 | --loop diff --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_ODEF_1337 | --loop ode_flow --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_ADDAFF30_1337 | --loop add_aff --opt aff_lr=30 --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_FDSM_1337 | --loop add_film --opt dsm_lam=0.1 --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_MAR_V_ODECE_S1_1337 | --mar --ce-mode ode --ode-steps 1 --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_MAR_V_ODECE_S16_1337 | --mar --ce-mode ode --ode-steps 16 --seed 1337 --fineweb --batch-size 8 --steps 600 --eval-interval 300
+FW_ADDAFF30_1338 | --loop add_aff --opt aff_lr=30 --seed 1338 --steps 600 --fineweb --batch-size 8 --eval-interval 300
+FW_ADDAFF30_1339 | --loop add_aff --opt aff_lr=30 --seed 1339 --steps 600 --fineweb --batch-size 8 --eval-interval 300
+FW1500_BASE_1337 | --loop add --seed 1337 --steps 1500 --fineweb --batch-size 8 --eval-interval 300
+FW1500_ADDAFF30_1337 | --loop add_aff --opt aff_lr=30 --seed 1337 --steps 1500 --fineweb --batch-size 8 --eval-interval 300
+FW_BASE_1340 | --loop add --seed 1340 --fineweb --batch-size 8 --eval-interval 300 --steps 600
+FW_ADDAFF30_1340 | --loop add_aff --opt aff_lr=30 --seed 1340 --fineweb --batch-size 8 --eval-interval 300 --steps 600
+FW_BASE_1341 | --loop add --seed 1341 --fineweb --batch-size 8 --eval-interval 300 --steps 600
+FW_ADDAFF30_1341 | --loop add_aff --opt aff_lr=30 --seed 1341 --fineweb --batch-size 8 --eval-interval 300 --steps 600
+FW_INJLR30_1337 | --loop add --opt aff_lr=30 --opt fast_names=inj_norm.weight --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_ADDSHIFT30_1337 | --loop add_aff --opt aff=shift --opt aff_lr=30 --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_ADDSCALE30_1337 | --loop add_aff --opt aff=scale --opt aff_lr=30 --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_NORMLR30_1337 | --loop add --opt aff_lr=30 --opt fast_names=ln_1.weight;ln_2.weight;inj_norm.weight;ln_f.weight --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW1500_BASE_1338 | --loop add --seed 1338 --steps 1500 --fineweb --batch-size 8 --eval-interval 300
+FW1500_ADDAFF30_1338 | --loop add_aff --opt aff_lr=30 --seed 1338 --steps 1500 --fineweb --batch-size 8 --eval-interval 300
+FW_NORMLR30_1338 | --loop add --opt aff_lr=30 --opt fast_names=ln_1.weight;ln_2.weight;inj_norm.weight;ln_f.weight --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1338
+FW_NORMLR30_1339 | --loop add --opt aff_lr=30 --opt fast_names=ln_1.weight;ln_2.weight;inj_norm.weight;ln_f.weight --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1339
+FW_NORMLR30_1340 | --loop add --opt aff_lr=30 --opt fast_names=ln_1.weight;ln_2.weight;inj_norm.weight;ln_f.weight --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1340
+FW_NORMLR30_1341 | --loop add --opt aff_lr=30 --opt fast_names=ln_1.weight;ln_2.weight;inj_norm.weight;ln_f.weight --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1341
+FW_NORMSHIFT30_1337 | --loop add_aff --opt aff=shift --opt aff_lr=30 --opt fast_names=ln_1.weight;ln_2.weight;inj_norm.weight;ln_f.weight --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_NORMLR10_1337 | --loop add --opt aff_lr=10 --opt fast_names=ln_1.weight;ln_2.weight;inj_norm.weight;ln_f.weight --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_NORMLR100_1337 | --loop add --opt aff_lr=100 --opt fast_names=ln_1.weight;ln_2.weight;inj_norm.weight;ln_f.weight --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW1500_NORMLR30_1337 | --loop add --opt aff_lr=30 --opt fast_names=ln_1.weight;ln_2.weight;inj_norm.weight;ln_f.weight --fineweb --batch-size 8 --eval-interval 300 --steps 1500 --seed 1337
+FW1500_NORMLR30_1338 | --loop add --opt aff_lr=30 --opt fast_names=ln_1.weight;ln_2.weight;inj_norm.weight;ln_f.weight --fineweb --batch-size 8 --eval-interval 300 --steps 1500 --seed 1338
+FW_AFF_SPRE_1337 | --loop add_aff --opt aff_lr=30 --opt mixers=s,a,a,a,a --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_AFF_PAR_1337 | --loop add_aff --opt aff_lr=30 --opt mixers=a,p,p,p,a --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_AFF_SPAR_1337 | --loop add_aff --opt aff_lr=30 --opt mixers=s,p,p,p,a --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_MAR_S1_AFF_1337 | --mar --ce-mode ode --ode-steps 1 --loop add_aff --opt aff_lr=30 --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_MAR_S1_PAR_1337 | --mar --ce-mode ode --ode-steps 1 --opt mixers=a,p,p,p,a --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_MAR_S1_SPRE_1337 | --mar --ce-mode ode --ode-steps 1 --opt mixers=s,a,a,a,a --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_BD_K4CLIP_PAR_1337 | --bd --K 4 --t-clip 0.3,0.8 --opt mixers=a,p,p,p,a --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_BD_K4CLIP_AFF_1337 | --bd --K 4 --t-clip 0.3,0.8 --loop add_aff --opt aff_lr=30 --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_MDLM_PAR_1337 | --mdlm --opt mixers=a,p,p,p,a --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337
+FW_MDLM_AFF_1337 | --mdlm --loop add_aff --opt aff_lr=30 --fineweb --batch-size 8 --eval-interval 300 --steps 600 --seed 1337

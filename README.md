@@ -560,6 +560,25 @@ The engine holds only the memory it is using at the moment, without changing the
 - HellaSwag data comes from the `Rowan/hellaswag` Hugging Face mirror. The validation file is sorted by source, so `--limit` gives a biased subset; score the full set.
 - `model.forward(idx)` without targets returns only the last position's logits; pass targets to score whole sequences.
 
+## Mechanistic interpretability
+
+`interpretability/` dissects the trained checkpoints from embeddings up to full circuits, starting with **Run 3** (`12L × 12H × 768d`, `123.68M` params, `val_loss = 3.0462`) as a dense baseline before comparing against **Run 4** (MoE) and **Run 5** (looped MoE + QK-Norm + Value Residual).
+
+- **Plan:** [`interpretability/roadmap.md`](interpretability/roadmap.md) (Run 3 Levels 0–6 + Run 4 / Run 5 extensions)
+- **Findings & figures (Levels 0–2):** [`interpretability/run3_levels0_to_2_findings.md`](interpretability/run3_levels0_to_2_findings.md)
+
+| Level | Scope | Status | Notebook |
+|---|---|---|---|
+| **Level 0** | Embeddings & unembedding (`wte` / `lm_head`, padded rows `50257..50303`, SVD & effective rank, linear offsets & analogies) | Done (exploratory) | [`interpretability/embeddings.ipynb`](interpretability/embeddings.ipynb) |
+| **Level 1** | Block-by-block macro anatomy (residual norms, Logit Lens, frozen-RMS DLA, massive activations at `ch 236`, 24-subblock mean ablations) | Done (exploratory) | [`interpretability/level1_macro_anatomy.ipynb`](interpretability/level1_macro_anatomy.ipynb) |
+| **Level 2** | All 144 attention heads (head atlas, sinks & token-0 Value suppression, 32-band RoPE, OV copying eigenvalues, per-head DLA, causal ablations, IOI/induction patching & 1-pass gradient AtP) | Done (exploratory) | [`interpretability/level2_attention_heads.ipynb`](interpretability/level2_attention_heads.ipynb) |
+| **Level 3** | SwiGLU MLPs & individual neurons (`12 × 2,048 = 24,576` neurons) | Planned | — |
+| **Level 4** | TopK + AuxK Sparse Autoencoders (SAEs) & SwiGLU Transcoders | Planned | — |
+| **Level 5** | End-to-end circuit synthesis (path patching, backup heads, Q/K/V-composition) | Planned | — |
+| **Level 6** | Statistical validation (~100k-token ablations & Logit Lens with bootstrap CIs, 50–100 prompt factual/IOI suites, mismatched-pair offset null, pos-0-preserving ablations, direct `W_K`/`W_V` weight check on `ch 236`, cited plain-prose rewrite) | Planned | — |
+
+*Note: Levels 0–2 results currently come from small-sample CPU runs (`512–2,048` val tokens and single factual/IOI probes); Level 6 covers large-scale validation with confidence intervals.*
+
 ## Credits
 
 - **Andrej Karpathy:** [nanoGPT](https://github.com/karpathy/nanoGPT) and [build-nanogpt](https://github.com/karpathy/build-nanogpt), the base for the model, training loop and GPT-2 124M setup; [llm.c](https://github.com/karpathy/llm.c) for the HellaSwag `acc_norm` convention.

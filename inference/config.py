@@ -16,6 +16,11 @@ class EngineConfig:
     enable_prefix_caching: bool = True  # reuse the KV of identical full prompt blocks across requests
     num_spec_tokens: int = 0  # speculative decoding: draft tokens proposed per step (needs a draft model)
     loop_r: int = 0  # looped models only: recurrence steps; 0 -> model.config.loop_r_infer
+    # Memory-optimisation knobs (all lossless, CPU + CUDA portable)
+    max_resident_free_blocks: int = 128  # max freed protected (reused) KV blocks kept resident in RAM/VRAM
+    max_probation_blocks: int = -1  # max freed never-hit KV blocks kept resident; -1: auto (max_model_len // block_size)
+    kv_slab_blocks: int = 32  # blocks per dynamic KV slab (allocated on demand, freed when empty)
+    weight_streaming: str = "auto"  # 'auto' ('idle' on CPU clean file-backed mmap, 'off' elsewhere), 'layer', 'idle', or 'off'
 
 
 @dataclass

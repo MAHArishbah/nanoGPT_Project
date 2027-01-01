@@ -15,6 +15,9 @@ speculative path instead: the draft proposes k tokens, the target checks all of 
 and rejection sampling keeps the output distribution exactly the target's.
 """
 
+import ctypes
+import os
+import sys
 import time
 
 import torch
@@ -25,6 +28,20 @@ from inference.model_runner import BatchItem, ModelRunner
 from inference.sampler import probs, rejection_sample, sample
 from inference.scheduler import ScheduledSeq, Scheduler
 from inference.sequence import RequestOutput, Sequence, SeqStatus, StepOutput
+
+SCORE_CHUNK = int(os.environ.get("NANOGPT_SCORE_CHUNK", "128"))
+
+
+def _get_malloc_trim():
+    if not sys.platform.startswith("linux"):
+        return None
+    try:
+        return ctypes.CDLL("libc.so.6").malloc_trim
+    except (OSError, AttributeError):
+        return None
+
+
+_MALLOC_TRIM = _get_malloc_trim()
 
 
 # def kv_bytes_per_block(model, block_size: int) -> int:
@@ -63,14 +80,38 @@ class LLMEngine:
         if not config.enable_chunked_prefill and config.max_num_batched_tokens < self.max_model_len:
             raise ValueError("without chunked prefill the token budget must fit a whole prompt (max_model_len)")
 
-        self.block_manager = BlockManager(num_blocks, config.block_size, config.enable_prefix_caching)
-        # self.runner = ModelRunner(model, num_blocks, config.block_size)
-        # self.draft = ModelRunner(draft_model, num_blocks, config.block_size) if draft_model is not None else None
-        self.runner = ModelRunner(model, num_blocks, config.block_size, loop_r=config.loop_r)
+        max_probation = (
+            max(1, self.max_model_len // config.block_size)
+            if config.max_probation_blocks < 0 else config.max_probation_blocks
+        )
+        self.block_manager = BlockManager(
+            num_blocks,
+            config.block_size,
+            config.enable_prefix_caching,
+            max_resident_free_blocks=config.max_resident_free_blocks,
+            max_probation_blocks=max_probation,
+        )
+        self.runner = ModelRunner(
+            model,
+            num_blocks,
+            config.block_size,
+            loop_r=config.loop_r,
+            slab_blocks=config.kv_slab_blocks,
+            weight_streaming=config.weight_streaming,
+        )
         self.draft = (
-            ModelRunner(draft_model, num_blocks, config.block_size, loop_r=config.loop_r)
+            ModelRunner(
+                draft_model,
+                num_blocks,
+                config.block_size,
+                loop_r=config.loop_r,
+                slab_blocks=config.kv_slab_blocks,
+                weight_streaming=config.weight_streaming,
+            )
             if draft_model is not None else None
         )
+        runners = [r for r in (self.runner, self.draft) if r is not None]
+        self.block_manager.release_fn = lambda blk: [r.kv_pool.release_block(blk) for r in runners]
         self.scheduler = Scheduler(config, self.block_manager, self.max_model_len)
         self.seqs: dict[int, Sequence] = {}
         self._next_id = 0
@@ -144,7 +185,16 @@ class LLMEngine:
             self._run_normal(normal, new_tokens)
         if spec:
             self._run_spec(spec, new_tokens)
-        return self._postprocess(scheduled, new_tokens)
+        out = self._postprocess(scheduled, new_tokens)
+        if not self.has_unfinished():
+            self.runner.release_idle_weights()
+            self.runner.kv_pool.maybe_empty_cuda_cache()
+            if self.draft is not None:
+                self.draft.release_idle_weights()
+                self.draft.kv_pool.maybe_empty_cuda_cache()
+            if _MALLOC_TRIM is not None:
+                _MALLOC_TRIM(0)
+        return out
 
     def _wants_token(self, seq: Sequence, end: int) -> bool:
         """After computing tokens up to end, does seq sample a new token now?"""
@@ -171,15 +221,37 @@ class LLMEngine:
                 self.stats["prompt_tokens_computed"] += min(n, seq.prompt_len - start)
             offset += n
 
-        logits = self.runner.forward(batch, logit_rows)
+        if score_rows or sample_rows:
+            hidden = self.runner.forward(batch, logit_rows, return_hidden=True)
+        else:
+            self.runner.forward(batch, logit_rows)  # mid-prompt chunk: K/V only
+            hidden = None
         if score_rows:
-            logp = torch.log_softmax(logits, dim=-1)
-            for seq, row, target in score_rows:
-                seq.prompt_logprobs.append(float(logp[row, target]))
-        for it in items:
-            row = sample_rows.get(it.seq.seq_id)
-            if row is not None:
-                new_tokens[it.seq.seq_id] = [sample(probs(logits[row:row + 1], it.seq.params)[0], it.seq)]
+            dev = hidden.device
+            rows = torch.tensor([r for _, r, _ in score_rows], dtype=torch.long, device=dev)
+            targets = torch.tensor([t for _, _, t in score_rows], dtype=torch.long, device=dev)
+            with torch.inference_mode():
+                for i in range(0, len(score_rows), SCORE_CHUNK):
+                    logits_c = self.runner.streamer.chunked_lm_head(hidden[rows[i:i + SCORE_CHUNK]])
+                    logp = torch.log_softmax(logits_c, dim=-1)
+                    del logits_c
+                    vals = logp.gather(1, targets[i:i + SCORE_CHUNK, None])[:, 0].tolist()
+                    for (seq, _, _), val in zip(score_rows[i:i + SCORE_CHUNK], vals):
+                        seq.prompt_logprobs.append(val)
+                    del logp
+        if sample_rows:
+            dev = hidden.device
+            sel = sorted(sample_rows.values())
+            pos = {row: j for j, row in enumerate(sel)}
+            with torch.inference_mode():
+                logits = self.runner.streamer.chunked_lm_head(hidden[torch.tensor(sel, dtype=torch.long, device=dev)])
+            for it in items:
+                row = sample_rows.get(it.seq.seq_id)
+                if row is not None:
+                    j = pos[row]
+                    new_tokens[it.seq.seq_id] = [sample(probs(logits[j:j + 1], it.seq.params)[0], it.seq)]
+            del logits
+        del hidden
 
         if self.draft is not None:  # the draft sees every token the target sees, from wherever it is behind
             draft_batch = [BatchItem(it.seq.token_ids[it.seq.draft_num_computed:it.seq.num_computed + it.num_tokens],

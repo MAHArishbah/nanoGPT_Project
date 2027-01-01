@@ -12,7 +12,7 @@
 !/Test_files/
 !/inference/
 !/app/
-!/experiments/
+# experiments/ is no longer allow-listed (ignored from 2027-01-01; files committed before stay tracked)
 
 # never commit these, even inside allowed folders
 __pycache__/
@@ -28,4 +28,5 @@ data/sft_v2/
 Test_files/test.txt
 unitTests/README.md
 Code_Understanding/
+experiments/
 

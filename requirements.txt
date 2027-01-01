@@ -6,3 +6,11 @@ wandb
 datasets
 # only needed for init_from='gpt2*' (loading OpenAI GPT-2 weights)
 transformers
+# only needed for prepare_sft.py (downloading the chat datasets) and the chat app (app/)
+huggingface_hub
+pyarrow
+fastapi>=0.115
+uvicorn
+streamlit>=1.37
+requests
+httpx  # FastAPI's TestClient, for unitTests/test_server.py

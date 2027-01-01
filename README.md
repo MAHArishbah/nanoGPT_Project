@@ -233,7 +233,7 @@ Redraw with `python plot_scaling_law.py` (fetches the curves from W&B) or `pytho
 
 ## Run 5: a looped MoE on 15B tokens *(training now)*
 
-Run 5 keeps Run 4's data, width, MoE backbone and load balancing, and changes the block stack, the expert layout and the optimizer. Every change was first tested in the small ablations below. The current launch (W&B run `dvvwhhaj`) started on 2026-12-22 and runs over several Colab sessions; results will be added when it finishes. Two earlier launches, with auxiliary-loss-free balancing, were stopped when routing collapsed: see [Two failed launches](#two-failed-launches-auxiliary-loss-free-balancing).
+Run 5 keeps Run 4's data, width, MoE backbone and load balancing, and changes the block stack, the expert layout and the optimizer. Every change was first tested in the small ablations below. The current launch (W&B run `dvvwhhaj`) started on 2026-12-22 and runs over several Colab sessions; results will be added when it finishes. As of 2027-01-01 (session 3) it is at step 7,300 of 28,610, with val loss 2.883 and clean routing: 0.2–0.9% of tokens dropped, balance loss 1.00–1.01, where 1.0 means perfectly even. Two earlier launches, with auxiliary-loss-free balancing, were stopped when routing collapsed: see [Two failed launches](#two-failed-launches-auxiliary-loss-free-balancing).
 
 ### What changed vs Run 4
 
@@ -365,7 +365,8 @@ nanogpt_project/
 │   ├── train_config.py   every setting for train.py (TrainConfig)
 │   └── sample_config.py  every setting for sample.py (SampleConfig)
 ├── inference/            vLLM-style engine: paged KV cache (also for looped models), continuous batching, chunked prefill,
-│                         prefix caching, speculative decoding; benchmark.py, hellaswag_prefix.py
+│                         prefix caching, speculative decoding, low-memory KV slabs and weight streaming;
+│                         benchmark.py, hellaswag_prefix.py
 ├── experiments/          ablations behind Run 5: stack_ablation/, run6_ablation/ (architecture), run5_fix_ablation/ (router),
 │                         curvature_opt/ (GGN-Muon prototype), opt_ablation/ (GGN-Muon vs Muon on Colab)
 ├── Test_files/           prompts.py (probe prompts), smokeTest.py, test_kv.py, moe_bench.py
@@ -534,6 +535,24 @@ python -m inference.hellaswag_prefix --ckpt <out_dir>/best.pt --limit 50
 ```
 
 `EngineConfig.loop_r` overrides the number of passes for a looped model (0: `loop_r_infer`).
+
+#### Engine memory use
+
+The engine holds only the memory it is using at the moment, without changing the outputs. On CPU, every attention path below matches `GPT.forward`, and the generated tokens are the same. The CUDA paths (the slab release and the Triton kernel) have not yet been tested on a GPU.
+
+- **KV cache in slabs.** KV memory is allocated on demand, in slabs of `kv_slab_blocks` blocks (default 32), and a slab is handed back as soon as it is empty. On Linux CPU this uses anonymous mmap and `MADV_DONTNEED`; on CUDA, tensors are allocated as needed and `torch.cuda.empty_cache()` runs when the engine is idle. Attention reads the blocks where they are, with no gather copy. A run of blocks that sit next to each other in one slab goes straight to SDPA. Otherwise an online-softmax pass (as in FlashDecoding) works across the runs. Batched decode on CUDA uses a Triton kernel when `triton` is installed.
+- **Bounded prefix cache.** When a request finishes, its full blocks stay cached in two LRU lists:
+  - *protected* holds blocks that have been reused, up to `max_resident_free_blocks` (default 128);
+  - *probation* holds blocks never reused, up to `max_probation_blocks` (default `-1`, meaning `max_model_len // block_size`), so a follow-up turn in a chat still hits the cache.
+
+  An evicted block's memory is returned at once, and its hash is kept in a *ghost* list. If the same prefix comes back, its block goes straight to protected.
+- **Smaller activations.** The forward pass runs in chunks of 256 tokens, with the MLP and the residual adds done in place. `lm_head` runs only on the rows that are sampled or scored, in vocabulary chunks of 4,096. Prompt log-probs are computed 128 rows at a time. Environment variables change these chunk sizes: `NANOGPT_TOKEN_CHUNK`, `NANOGPT_VOCAB_CHUNK` and `NANOGPT_SCORE_CHUNK`.
+- **Weight streaming** (`weight_streaming`). This only applies on Linux CPU, when the weights are memory-mapped from a checkpoint file and never modified (checked in `/proc/self/smaps`). In that case the engine lets the OS drop their pages and read them back from the file when needed:
+  - `'idle'` drops them between requests;
+  - `'layer'` drops them after every sub-layer;
+  - `'auto'` (the default) picks `'idle'` in that setup and `'off'` everywhere else.
+
+  On CUDA, `'layer'` keeps the weights in pinned CPU memory and moves one layer at a time to the GPU. When no requests are left, the engine also calls `malloc_trim` on Linux.
 
 ### Notes
 

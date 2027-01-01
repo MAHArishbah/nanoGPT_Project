@@ -12,6 +12,7 @@
 !/Test_files/
 !/inference/
 !/app/
+!/interpretability/
 # experiments/ is no longer allow-listed (ignored from 2027-01-01; files committed before stay tracked)
 
 # never commit these, even inside allowed folders
